@@ -12,8 +12,13 @@ HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/../paths.sh"
 VERSION=11.1.4
 SHA256=2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458
 URL=https://download.qemu.org/qemu-$VERSION.tar.xz
-CONFIGURE_ARGS="--target-list=sh4-softmmu --disable-docs --disable-werror --enable-debug-info --enable-cocoa --enable-vnc --enable-png \
---disable-gtk --disable-sdl --disable-curses --disable-opengl --disable-libssh --disable-vde --disable-usb-redir \
+# window backend: cocoa on macOS; elsewhere (Linux, WSL) gtk, and slirp for the guest network
+case $(uname -s) in
+  Darwin) UI_ARGS="--enable-cocoa --disable-gtk" ;;
+  *)      UI_ARGS="--disable-cocoa --enable-gtk --enable-slirp" ;;
+esac
+CONFIGURE_ARGS="--target-list=sh4-softmmu --disable-docs --disable-werror --enable-debug-info $UI_ARGS --enable-vnc --enable-png \
+--disable-sdl --disable-curses --disable-opengl --disable-libssh --disable-vde --disable-usb-redir \
 --disable-gnutls --disable-nettle --disable-gcrypt"
 
 TARBALL=$QEMU_DIR/qemu-$VERSION.tar.xz
