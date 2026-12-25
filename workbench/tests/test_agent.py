@@ -24,7 +24,7 @@ class FakeGuest:
     ks = True
 
     def __init__(self, png):
-        self.sent, self.cmds, self.png, self.sh_fails = [], [], png, False
+        self.sent, self.cmds, self.png, self.sh_fails, self.answers = [], [], png, False, {}
 
     def write_key_bytes(self, b):
         self.sent.append(b)
@@ -36,7 +36,7 @@ class FakeGuest:
         self.cmds.append(cmd)
         if self.sh_fails:
             return ''                       # what gsh returns when the guest hangs
-        return 'sync-0'
+        return next((v for k, v in self.answers.items() if k in cmd), 'sync-0')
 
 
 class FakeSession:
@@ -52,6 +52,24 @@ class FakeSession:
         self.quit_seen.set()
 
 
+class FakeFtp:
+    """the guest's ftpd, as far as the agent uses it: LIST and RETR with a restart offset"""
+    def __init__(self, files):
+        self.files = files
+
+    def retrlines(self, cmd, cb):
+        d = cmd.split(' ', 1)[1]
+        for p, data in self.files.items():
+            if os.path.dirname(p) == d:
+                cb('-rw-r--r--  1 root  %d Dec 25 00:02 %s' % (len(data), os.path.basename(p)))
+
+    def retrbinary(self, cmd, cb, rest=None):
+        cb(self.files[cmd.split(' ', 1)[1]][rest or 0:])
+
+    def close(self):
+        pass
+
+
 class AgentTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -59,6 +77,9 @@ class AgentTest(unittest.TestCase):
         ctl = mock.patch.object(paths, 'CTL', self.dir)
         ctl.start()
         self.addCleanup(ctl.stop)
+        var = mock.patch.object(paths, 'VAR', self.dir)        # never the real unit's logs
+        var.start()
+        self.addCleanup(var.stop)
         png = os.path.join(self.dir, 'shot.png')
         with open(png, 'wb') as f:
             f.write(PNG)
@@ -158,6 +179,65 @@ class AgentTest(unittest.TestCase):
         self.session.status = lambda ready: 1 / 0
         self.assertEqual(self.call('/status')[1]['state'], 'hung')
         self.assertEqual(self.call('/start', {})[0], 409)
+
+    def logs(self, offsets):
+        code, r = self.call('/logs', {'offsets': offsets})
+        self.assertEqual(code, 200, r)
+        return r['sources']
+
+    def test_logs_return_only_what_is_new(self):
+        self.unit()
+        files = {'/d/a.log': b'one\n'}
+        self.http.agent.logs_files = {'plugin': '/d/a.log', 'gone': '/d/none.log'}
+        self.http.agent.open_ftp = lambda: FakeFtp(files)
+        self.session.guest.console = bytearray(b'boot\r\nready\r\n')
+        first = self.logs({})
+        self.assertEqual(first['plugin']['text'], 'one\n')
+        self.assertIn('ready', first['console']['text'])
+        self.assertEqual(first['gone'], {'text': '', 'offset': 0, 'reset': False})
+        files['/d/a.log'] += b'two\n'
+        self.session.guest.console += b'more\r\n'
+        second = self.logs({n: s['offset'] for n, s in first.items()})
+        self.assertEqual(second['plugin'], {'text': 'two\n', 'offset': 8, 'reset': False})
+        self.assertEqual(second['console']['text'].strip(), 'more')
+
+    def test_shortened_log_starts_over(self):
+        self.unit()
+        self.session.guest.console = bytearray()
+        self.http.agent.logs_files = {'plugin': '/d/a.log'}
+        self.http.agent.open_ftp = lambda: FakeFtp({'/d/a.log': b'new\n'})
+        self.assertEqual(self.logs({'plugin': 500})['plugin'], {'text': 'new\n', 'offset': 4, 'reset': True})
+
+    def test_console_still_comes_when_ftp_fails(self):
+        self.unit()
+        self.session.guest.console = bytearray(b'hello\n')
+        self.http.agent.logs_files = {'plugin': '/d/a.log'}
+
+        def refuse():
+            raise SystemExit('no FTP connection')
+        self.http.agent.open_ftp = refuse
+        r = self.logs({})
+        self.assertEqual(list(r), ['console'])
+
+    def wait_task(self):
+        for _ in range(100):
+            task = self.call('/status')[1]['task']
+            if task['state'] != 'running':
+                return task
+            time.sleep(0.1)
+        self.fail('task did not end')
+
+    def test_task_runs_without_a_unit_and_its_output_is_the_build_log(self):
+        self.http.agent.tasks = {'hi': 'echo hello', 'bad': 'echo nope; exit 3', 'slow': 'sleep 2'}
+        with mock.patch.object(paths, 'VAR', self.dir):
+            self.assertEqual(self.call('/run', {'task': 'hi'})[0], 200)
+            self.assertEqual(self.wait_task(), {'name': 'hi', 'state': 'ok'})
+            self.assertEqual(self.logs({})['build']['text'], 'hello\n')
+            self.assertEqual(self.call('/run', {'task': 'bad'})[0], 200)
+            self.assertEqual(self.wait_task()['state'], 'failed')
+            self.assertEqual(self.call('/run', {'task': 'rm -rf /'})[0], 400)        # only names from the command line
+            self.assertEqual(self.call('/run', {'task': 'slow'})[0], 200)
+            self.assertEqual(self.call('/run', {'task': 'hi'})[0], 409)
 
     def test_start_when_running_is_409(self):
         self.unit()

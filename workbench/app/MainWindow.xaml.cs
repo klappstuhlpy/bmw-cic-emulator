@@ -16,20 +16,23 @@ public partial class MainWindow : Window
     private readonly SemaphoreSlim _keys = new(1);      // presses arrive in the order they were made
     private long _lastTurn, _lastActivity;              // Environment.TickCount64
     private byte[] _frame = [];
+    private readonly Dictionary<string, long> _logOffsets = [];
+    private readonly Dictionary<string, string> _logs = [];
+    private string _source = "console";
+    private FilesWindow? _files;
+    private bool _restart;                              // start again once the unit has stopped
+    private string _task = "";                          // "name: state" of the last build or push
     private double _shape = 480.0 / 1280.0;             // height / width of the CIC screen, updated from each frame
 
     public MainWindow()
     {
         InitializeComponent();
-        Legend.ItemsSource = KeyMap.All;
-        AddButtons(KnobButtons, ("◀", Key.Left), ("▲", Key.Up), ("▼", Key.Down), ("▶", Key.Right),
-            ("⟲ turn", Key.Q), ("● press", Key.Enter), ("turn ⟳", Key.E));
-        AddButtons(CarButtons, ("MENU", Key.D1), ("BACK", Key.D2), ("OPTION", Key.D3), ("RADIO", Key.D4), ("CD", Key.D5),
-            ("NAV", Key.D6), ("TEL", Key.D7), ("hold BACK", Key.Back));
+        foreach (var entry in KeyMap.All) AddButton(entry);
         Loaded += async (_, _) => await Run();
         Closed += (_, _) => _agent?.Dispose();
         PreviewKeyDown += async (_, e) =>
         {
+            if (Keyboard.FocusedElement is TextBox) return;       // typing in the filter or reading a log
             if (Keyboard.Modifiers != ModifierKeys.None || KeyMap.Translate(e.Key) is not { } entry) return;
             e.Handled = true;
             if (e.IsRepeat && (!entry.Repeats || Environment.TickCount64 - _lastTurn < 90)) return;      // the CIC follows ~11 detents/s
@@ -38,21 +41,109 @@ public partial class MainWindow : Window
         };
     }
 
-    private void AddButtons(Panel panel, params (string Label, Key Key)[] buttons)
+    private async Task FollowLogs()
     {
-        foreach (var (label, key) in buttons)
+        while (_agent!.Alive)
         {
-            var button = new Button { Content = label };
-            button.Click += async (_, _) => await Send(KeyMap.Translate(key)!);
-            panel.Children.Add(button);
+            // only while the panel is open: each read costs the emulated unit an FTP session
+            if (LogPanel.IsExpanded)
+                try
+                {
+                    var changed = false;
+                    foreach (var source in (await _agent.Logs(_logOffsets)).EnumerateObject())
+                    {
+                        _logOffsets[source.Name] = source.Value.GetProperty("offset").GetInt64();
+                        var added = source.Value.GetProperty("text").GetString()!;
+                        var all = source.Value.GetProperty("reset").GetBoolean() ? added : _logs.GetValueOrDefault(source.Name, "") + added;
+                        if (!_logs.ContainsKey(source.Name)) AddSource(source.Name);
+                        _logs[source.Name] = all.Length > 200_000 ? all[^200_000..] : all;
+                        changed |= added.Length > 0 && source.Name == _source;
+                    }
+                    if (changed) ShowLog();
+                }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }      // the status bar reports the unit
+            await Task.Delay(1500);
         }
+    }
+
+    private void AddSource(string name)
+    {
+        var button = new RadioButton { Tag = name, Content = name, IsChecked = name == _source, Focusable = false, Margin = new Thickness(0, 0, 12, 0),
+            Foreground = Foreground, VerticalAlignment = VerticalAlignment.Center };
+        button.Checked += (_, _) => { _source = name; ShowLog(); };
+        LogSources.Children.Add(button);
+    }
+
+    private async Task RunTask(string name)
+    {
+        try
+        {
+            await _agent!.Post("/run", new { task = name });
+            _problem = "";
+            _logOffsets.Remove("build");
+            _logs.Remove("build");
+            LogSources.Children.OfType<RadioButton>().Where(b => (string)b.Tag == "build").ToList().ForEach(LogSources.Children.Remove);
+            _source = "build";                          // show what it prints
+            foreach (var other in LogSources.Children.OfType<RadioButton>()) other.IsChecked = false;
+            LogPanel.IsExpanded = true;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { _problem = e.Message; }
+    }
+
+    private async void OnRestart(object sender, RoutedEventArgs e)
+    {
+        _restart = true;
+        await Stop();
+    }
+
+    private void OnFiles(object sender, RoutedEventArgs e)
+    {
+        if (_files == null)
+        {
+            _files = new FilesWindow(_agent!) { Owner = this };
+            _files.Closed += (_, _) => _files = null;
+        }
+        _files.Show();
+        _files.Activate();
+    }
+
+    private void ShowLog()
+    {
+        var follow = LogText.VerticalOffset + LogText.ViewportHeight >= LogText.ExtentHeight - 4;      // not while scrolled up
+        var filter = LogFilter.Text;
+        LogText.Text = string.Join("\n", _logs.GetValueOrDefault(_source, "").Split('\n')
+            .Where(l => l.Trim().Length > 0 && l.Contains(filter, StringComparison.OrdinalIgnoreCase)));
+        if (follow) LogText.ScrollToEnd();
+    }
+
+    private void OnFilter(object sender, TextChangedEventArgs e) => ShowLog();
+
+    /// <summary>Back to driving the CIC with the keyboard.</summary>
+    private void OnScreenClick(object sender, MouseButtonEventArgs e) { Keyboard.ClearFocus(); Focus(); }
+
+    /// <summary>A button with its keyboard key written under it: the legend.</summary>
+    private void AddButton(KeyMap.Entry entry)
+    {
+        var button = new Button { Content = entry.Label, ToolTip = entry.Does };
+        button.Click += async (_, _) => await Send(entry);
+        var column = new StackPanel();
+        column.Children.Add(button);
+        column.Children.Add(new TextBlock { Text = entry.Shown, HorizontalAlignment = HorizontalAlignment.Center, Opacity = 0.6, FontSize = 11 });
+        (entry.Knob ? KnobButtons : CarButtons).Children.Add(column);
     }
 
     private async Task Run()
     {
         try { _agent = await Agent.Start(); }
         catch (Exception e) { StatusText.Text = e.Message; return; }
+        foreach (var name in _agent.Settings.Tasks?.Keys ?? Enumerable.Empty<string>())
+        {
+            var button = new Button { Content = name };
+            button.Click += async (_, _) => await RunTask(name);
+            TaskButtons.Children.Add(button);
+        }
         _ = Watch();
+        _ = FollowLogs();
         while (_agent.Alive)
         {
             // one request at a time: a slow emulator slows the picture, nothing piles up
@@ -79,10 +170,20 @@ public partial class MainWindow : Window
                 var ready = s.GetProperty("hmi_ready").GetBoolean();
                 StartButton.IsEnabled = _state == "stopped";
                 StopButton.IsEnabled = _state is "running" or "hung";
-                if (_state == "stopped") { Screen.Source = null; _frame = []; }
+                RestartButton.IsEnabled = StopButton.IsEnabled;
+                FilesButton.IsEnabled = _state == "running" && ready;
+                _task = s.TryGetProperty("task", out var t) ? $"   |   {t.GetProperty("name").GetString()}: {t.GetProperty("state").GetString()}" : "";
+                if (_restart && _state == "stopped") { _restart = false; OnStart(this, new RoutedEventArgs()); }
+                if (_state == "stopped")
+                {
+                    Screen.Source = null;
+                    _frame = [];
+                    // the next boot has new logs: forget this one's, keep the build output
+                    foreach (var name in _logs.Keys.Where(n => n != "build").ToList()) { _logs[name] = ""; _logOffsets.Remove(name); }
+                }
                 var shown = _state switch { "running" => ready ? "ready" : "booting", "hung" => "not answering", _ => _state };
                 var error = s.TryGetProperty("error", out var why) ? "\n" + why.GetString() : "";
-                Status($"unit {_agent.Settings.Unit}: {shown}{error}");
+                Status($"unit {_agent.Settings.Unit}: {shown}{_task}{error}");
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { Status("agent does not answer: " + e.Message); }
             await Task.Delay(2000);
@@ -134,6 +235,12 @@ public partial class MainWindow : Window
 
     private async void OnStop(object sender, RoutedEventArgs e)
     {
+        _restart = false;
+        await Stop();
+    }
+
+    private async Task Stop()
+    {
         StopButton.IsEnabled = false;
         Status("stopping: writing the unit's files to disk…");
         try { await _agent!.Post("/stop"); _problem = ""; }
@@ -141,7 +248,7 @@ public partial class MainWindow : Window
         {
             var answer = MessageBox.Show(this, ex.Message + "\n\nStop anyway? Files the unit has not written yet may be lost.",
                 "CIC Workbench", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
-            if (answer != MessageBoxResult.Yes) { _problem = ex.Message; return; }
+            if (answer != MessageBoxResult.Yes) { _problem = ex.Message; _restart = false; return; }
             try { await _agent!.Post("/stop", new { force = true }); _problem = ""; }
             catch (Exception again) when (again is HttpRequestException or TaskCanceledException) { _problem = again.Message; }
         }

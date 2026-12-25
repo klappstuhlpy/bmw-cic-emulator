@@ -6,32 +6,33 @@ namespace Workbench;
 /// <summary>The one table of keys: translation, the buttons' requests and the on-screen legend all come from it.</summary>
 public static class KeyMap
 {
-    public record Entry(Key[] Keys, string Shown, string Does, string Path, Dictionary<string, object> Body, bool Repeats = false);
+    /// <summary>Label: the button; Shown: the keys, written under it; Knob: which of the two groups.</summary>
+    public record Entry(Key[] Keys, string Label, string Shown, string Does, string Path, Dictionary<string, object> Body, bool Knob = false, bool Repeats = false);
 
-    private static Entry Tap(string name, string shown, string does, params Key[] keys) =>
-        new(keys, shown, does, "/key", new() { ["name"] = name });
+    private static Entry Tap(string name, string label, string shown, string does, bool knob, params Key[] keys) =>
+        new(keys, label, shown, does, "/key", new() { ["name"] = name }, knob);
 
-    private static Entry Turn(int n, string shown, string does, params Key[] keys) =>
-        new(keys, shown, does, "/rot", new() { ["n"] = n }, Repeats: true);
+    private static Entry Turn(int n, string label, string shown, string does, params Key[] keys) =>
+        new(keys, label, shown, does, "/rot", new() { ["n"] = n }, Knob: true, Repeats: true);
 
     public static readonly Entry[] All =
     [
-        Tap("left", "Left", "push the knob left", Key.Left),
-        Tap("up", "Up", "push the knob up", Key.Up),
-        Tap("right", "Right", "push the knob right", Key.Right),
-        Tap("down", "Down", "push the knob down", Key.Down),
-        Tap("enter", "Enter", "press the knob", Key.Enter),
-        Tap("esc", "Esc", "long press of the knob", Key.Escape),
-        Turn(-1, "Q or ,", "turn left", Key.Q, Key.OemComma),
-        Turn(1, "E or .", "turn right", Key.E, Key.OemPeriod),
-        Tap("MENU", "1", "MENU", Key.D1),
-        Tap("BACK", "2", "BACK", Key.D2),
-        Tap("OPTION", "3", "OPTION", Key.D3),
-        Tap("RADIO", "4", "RADIO", Key.D4),
-        Tap("CD", "5", "CD / Multimedia", Key.D5),
-        Tap("NAV", "6", "NAV", Key.D6),
-        Tap("TEL", "7", "TEL", Key.D7),
-        Tap("quit", "Backspace or Delete", "hold BACK", Key.Back, Key.Delete),
+        Tap("left", "◀", "Left", "push the knob left", true, Key.Left),
+        Tap("up", "▲", "Up", "push the knob up", true, Key.Up),
+        Tap("down", "▼", "Down", "push the knob down", true, Key.Down),
+        Tap("right", "▶", "Right", "push the knob right", true, Key.Right),
+        Turn(-1, "⟲ turn", "Q", "turn left", Key.Q, Key.OemComma),
+        Tap("enter", "● press", "Enter", "press the knob", true, Key.Enter),
+        Tap("esc", "● long", "Esc", "long press of the knob", true, Key.Escape),
+        Turn(1, "turn ⟳", "E", "turn right", Key.E, Key.OemPeriod),
+        Tap("MENU", "MENU", "1", "main menu", false, Key.D1),
+        Tap("BACK", "BACK", "2", "one step back", false, Key.D2),
+        Tap("OPTION", "OPTION", "3", "options of this screen", false, Key.D3),
+        Tap("RADIO", "RADIO", "4", "radio", false, Key.D4),
+        Tap("CD", "CD", "5", "CD / Multimedia", false, Key.D5),
+        Tap("NAV", "NAV", "6", "navigation", false, Key.D6),
+        Tap("TEL", "TEL", "7", "telephone", false, Key.D7),
+        Tap("quit", "hold BACK", "Bksp  Del", "BACK held long", false, Key.Back, Key.Delete),
     ];
 
     public static Entry? Translate(Key key) => All.FirstOrDefault(e => e.Keys.Contains(key));

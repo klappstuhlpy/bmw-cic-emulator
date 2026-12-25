@@ -6,7 +6,8 @@ using System.Text.Json;
 
 namespace Workbench;
 
-public record Settings(string Distro = "Ubuntu", string Unit = "car", string Profile = "f13-us", bool Apps = false, string RunDir = "");
+public record Settings(string Distro = "Ubuntu", string Unit = "car", string Profile = "f13-us", bool Apps = false, string RunDir = "",
+    Dictionary<string, string>? Logs = null, Dictionary<string, string>? Tasks = null);
 
 /// <summary>The WSL side: started through wsl.exe, ends when our end of its stdin closes.</summary>
 public sealed class Agent : IDisposable
@@ -52,6 +53,18 @@ public sealed class Agent : IDisposable
         if (s.Apps) start.ArgumentList.Add("--apps");
         if (s.RunDir != "") { start.ArgumentList.Add("--run-dir"); start.ArgumentList.Add(s.RunDir); }
 
+        foreach (var (name, path) in s.Logs ?? [])
+        {
+            start.ArgumentList.Add("--log");
+            start.ArgumentList.Add($"{name}={path}");
+        }
+
+        foreach (var (name, command) in s.Tasks ?? [])
+        {
+            start.ArgumentList.Add("--task");
+            start.ArgumentList.Add($"{name}={command}");
+        }
+
         var agent = new Agent(Process.Start(start)!, s);
         var line = await agent._process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(90));
         if (line == null || !line.StartsWith('{'))
@@ -81,11 +94,15 @@ public sealed class Agent : IDisposable
     public async Task<JsonElement> Status() =>
         JsonDocument.Parse(await (await Check(await _http.GetAsync("/status"))).Content.ReadAsStringAsync()).RootElement;
 
-    public async Task Post(string path, object? body = null)
+    public async Task<JsonElement> Logs(Dictionary<string, long> offsets) =>
+        JsonDocument.Parse(await Post("/logs", new { offsets })).RootElement.GetProperty("sources");
+
+    public async Task<string> Post(string path, object? body = null)
     {
         // buffered content with a length: the agent reads Content-Length bytes
         var content = new StringContent(JsonSerializer.Serialize(body ?? new { }), Encoding.UTF8, "application/json");
         using var r = await Check(await _http.PostAsync(path, content));
+        return await r.Content.ReadAsStringAsync();
     }
 
     public void Dispose()

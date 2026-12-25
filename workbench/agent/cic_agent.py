@@ -2,6 +2,7 @@
 
 Uses only upstream's public surface: cic.control.Client (the socket protocol) and `python -m cic run`."""
 import argparse
+import ftplib
 import json
 import os
 import secrets
@@ -14,11 +15,11 @@ import paths
 from cic import control
 from cic.keys import KEY_NAMES
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from files import Files, Refused  # noqa: E402
 
-class Refused(Exception):
-    def __init__(self, code, msg):
-        super().__init__(msg)
-        self.code = code
+
+TAIL = 65536            # how much of a log the first read takes
 
 
 class Agent:
@@ -26,6 +27,8 @@ class Agent:
         self.unit, self.start_cmd, self.run_dir = unit, start_cmd, run_dir
         self.proc = None                                  # the `cic run` we started, until its socket appears
         self.lock = threading.Lock()                      # one start/stop at a time
+        self.logs_files = {}                              # name -> guest path, from the command line only
+        self.tasks, self.task = {}, None                  # name -> shell command (command line only); (name, process)
 
     def client(self):
         try:
@@ -50,6 +53,12 @@ class Agent:
             if not isinstance(e.__context__, TimeoutError):
                 raise
 
+    def sh(self, cmd):
+        try:
+            return self.client().send('sh ' + cmd, 90)
+        except OSError as e:
+            raise Refused(503, 'the emulator does not answer: %s' % e)
+
     def status(self):
         s = {'state': 'stopped', 'unit': self.unit, 'hmi_ready': False}
         code = self.proc.poll() if self.proc else None
@@ -63,6 +72,9 @@ class Agent:
                 s['state'] = 'hung'                        # there is a session, it does not answer
             elif code:
                 s['error'] = self.log_tail()
+        if self.task:
+            done = self.task[1].poll()
+            s['task'] = {'name': self.task[0], 'state': 'running' if done is None else 'ok' if done == 0 else 'failed'}
         return s
 
     def log_tail(self):
@@ -72,6 +84,63 @@ class Agent:
                 return 'the emulator did not start:\n' + '\n'.join(f.read().decode('utf-8', 'replace').splitlines()[-6:])
         except OSError:
             return 'the emulator did not start'
+
+    def run(self, body):
+        cmd = self.tasks.get(body.get('task'))
+        if not cmd:
+            raise Refused(400, 'task: one of ' + ', '.join(self.tasks))
+        with self.lock:
+            if self.task and self.task[1].poll() is None:
+                raise Refused(409, '%s is still running' % self.task[0])
+            os.makedirs(paths.VAR, exist_ok=True)
+            with open(os.path.join(paths.VAR, 'workbench-task.log'), 'wb') as log:
+                self.task = body['task'], subprocess.Popen(['bash', '-c', cmd], cwd=paths.ROOT, stdin=subprocess.DEVNULL, stdout=log,
+                                                           stderr=log, start_new_session=True)
+
+    def open_ftp(self):
+        """the emulated unit's FTP server (quiet: nothing is typed on its console); never a car's"""
+        os.environ['CIC_TARGET'] = 'emu:' + self.unit
+        sys.path[:0] = [p for p in (paths.CAR_INSTALLER, paths.CAR_TOOLS) if p not in sys.path]
+        import cictarget
+        import stage
+        tc = cictarget.config()
+        if tc.get('CIC_HOST') != '127.0.0.1' or tc.get('CIC_TARGET_KIND') != 'emu':
+            raise Refused(409, 'the FTP target is not the emulator')
+        return stage.ftp(tc)
+
+    def logs(self, body):
+        """what each log gained since the offsets the app sends"""
+        offsets = body.get('offsets')
+        offsets = offsets if isinstance(offsets, dict) else {}
+        seen = lambda name: offsets.get(name) if isinstance(offsets.get(name), int) and offsets[name] >= 0 else None
+        out = {}
+        try:
+            out['console'] = self.console_new(seen('console'))
+        except Refused:
+            pass                                          # no unit: the build output alone
+        build = os.path.join(paths.VAR, 'workbench-task.log')
+        if os.path.exists(build):
+            out['build'] = local_new(build, seen('build'))
+        if self.logs_files and 'console' in out and self.status()['hmi_ready']:      # FTP retries for 20 s while booting
+            try:
+                ftp = self.open_ftp()
+                try:
+                    for name, path in self.logs_files.items():
+                        out[name] = file_new(ftp, path, seen(name))
+                finally:
+                    ftp.close()
+            except (SystemExit, OSError, EOFError, ftplib.Error):
+                pass                                      # still booting, or no ftpd: the console log alone
+        return {'sources': out}
+
+    def console_new(self, offset):
+        size = int(self.send('console-size', 30))
+        reset = offset is not None and offset > size
+        if offset is None or reset:
+            offset = max(size - TAIL, 0)
+        text = self.client().send('console-from %d' % offset, 30) if offset < size else ''
+        # the reply drops trailing newlines; the offset counts what arrived, so they come with the next read
+        return {'text': text, 'offset': offset + len(text), 'reset': reset}
 
     def screen(self):
         with open(self.send('shot workbench'), 'rb') as f:
@@ -115,16 +184,51 @@ class Agent:
         self.press('rot %d' % n)
 
 
+def file_new(ftp, path, offset):
+    """the bytes of a guest file after `offset`"""
+    listing = []
+    try:
+        ftp.retrlines('LIST ' + os.path.dirname(path), listing.append)
+    except ftplib.error_perm:
+        pass
+    line = next((l.split() for l in listing if l.split()[-1:] == [os.path.basename(path)]), None)
+    size = int(line[-5]) if line else 0                      # "... SIZE Mon DD HH:MM name"
+    reset = offset is not None and offset > size
+    if offset is None or reset:
+        offset = max(size - TAIL, 0)
+    data = []
+    if offset < size:
+        ftp.retrbinary('RETR ' + path, data.append, rest=offset)
+    data = b''.join(data)
+    return {'text': data.decode('utf-8', 'replace'), 'offset': offset + len(data), 'reset': reset}
+
+
+def local_new(path, offset):
+    """file_new for a file of our own"""
+    with open(path, 'rb') as f:
+        size = f.seek(0, 2)
+        reset = offset is not None and offset > size
+        if offset is None or reset:
+            offset = max(size - TAIL, 0)
+        f.seek(offset)
+        data = f.read()
+    return {'text': data.decode('utf-8', 'replace'), 'offset': offset + len(data), 'reset': reset}
+
+
 def _name(body):
     if body.get('name') not in KEY_NAMES:           # also keeps newlines out of the line protocol
         raise Refused(400, 'name: one of ' + ' '.join(KEY_NAMES))
     return body['name']
 
 
-def make_server(unit, token, start_cmd, run_dir):
+def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None):
     agent = Agent(unit, start_cmd, run_dir)
+    agent.logs_files = dict(logs_files or {})
+    agent.tasks = dict(tasks or {})
+    files = Files(lambda: agent.open_ftp(), agent.sh)
     gets = {'/status': agent.status, '/screen': agent.screen}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot}
+    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/logs': agent.logs, '/run': agent.run,
+             '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code, data, kind='application/json'):
@@ -146,7 +250,7 @@ def make_server(unit, token, start_cmd, run_dir):
                     r = fn()
                 else:
                     try:
-                        body = json.loads(self.rfile.read(min(int(self.headers.get('Content-Length', 0)), 4096)) or b'{}')
+                        body = json.loads(self.rfile.read(min(int(self.headers.get('Content-Length', 0)), 24 * 1024 * 1024 if self.path == '/files/write' else 4096)) or b'{}')
                         assert isinstance(body, dict)
                     except (ValueError, AssertionError):
                         raise Refused(400, 'body: a JSON object')
@@ -180,10 +284,15 @@ def main():
     a.add_argument('--profile', default=paths.DEFAULT_PROFILE)
     a.add_argument('--apps', action='store_true')
     a.add_argument('--run-dir', default=paths.ROOT, help='checkout `cic run` starts from')
+    a.add_argument('--log', action='append', default=[], metavar='NAME=GUESTPATH', help='a guest log file to follow')
+    a.add_argument('--task', action='append', default=[], metavar='NAME=COMMAND', help='a shell command the app can start')
     o = a.parse_args()
+    logs = dict(l.split('=', 1) for l in o.log)
+    if o.apps:
+        logs.setdefault('apps', '/mnt/hbuser/cicapps/log/cicsup.log')
     cmd = [sys.executable, '-m', 'cic', 'run', o.unit, '--profile', o.profile, '--headless'] + (['--enable-apps'] if o.apps else [])
     token = secrets.token_hex(16)
-    server = make_server(o.unit, token, cmd, os.path.abspath(os.path.expanduser(o.run_dir)))
+    server = make_server(o.unit, token, cmd, os.path.abspath(os.path.expanduser(o.run_dir)), logs, dict(t.split('=', 1) for t in o.task))
     print(json.dumps({'port': server.server_port, 'token': token}), flush=True)
 
     def until_app_closes():                          # the app holds our stdin open
