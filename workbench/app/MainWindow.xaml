@@ -1,0 +1,47 @@
+<Window x:Class="Workbench.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="CIC Workbench" Width="1400" Height="600" MinWidth="900" MinHeight="480" WindowStartupLocation="CenterScreen"
+        Background="#1E1E1E" Foreground="#E8E8E8">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <!-- not focusable: the keyboard always drives the CIC -->
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Padding" Value="12,5"/>
+            <Setter Property="Margin" Value="3"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="10">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="StartButton" Content="Start" Click="OnStart" IsEnabled="False"/>
+                <Button x:Name="StopButton" Content="Stop" Click="OnStop" IsEnabled="False"/>
+            </StackPanel>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" Text="starting the agent in WSL…"/>
+        </DockPanel>
+        <Expander DockPanel.Dock="Right" Header="Keys" IsExpanded="True" Foreground="#E8E8E8" Margin="10,0,0,0" Focusable="False">
+            <ItemsControl x:Name="Legend" Margin="4">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal" Margin="0,2">
+                            <TextBlock Text="{Binding Shown}" Width="130" FontWeight="Bold"/>
+                            <TextBlock Text="{Binding Does}"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Expander>
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Center" Margin="0,8,0,0">
+            <GroupBox Header="Knob: move, turn, press" Foreground="#E8E8E8" BorderBrush="#555555" Padding="4" Margin="0,0,24,0">
+                <StackPanel x:Name="KnobButtons" Orientation="Horizontal"/>
+            </GroupBox>
+            <GroupBox Header="Buttons" Foreground="#E8E8E8" BorderBrush="#555555" Padding="4">
+                <StackPanel x:Name="CarButtons" Orientation="Horizontal"/>
+            </GroupBox>
+        </WrapPanel>
+        <!-- no background: the window is sized to the screen's shape (FitScreen), so there is nothing to fill -->
+        <Border x:Name="ScreenHost" SizeChanged="OnScreenResized">
+            <Image x:Name="Screen" Stretch="Uniform"/>
+        </Border>
+    </DockPanel>
+</Window>
