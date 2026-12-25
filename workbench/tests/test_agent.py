@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -107,6 +108,16 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(self.call('/key', {'name': 'MENU'})[0], 200)
         self.assertTrue(self.session.guest.sent)
 
+    def test_input_answers_at_once(self):
+        """the emulator replies only after its own pauses (0.4 s per detent); the app must not wait for them"""
+        self.unit()
+        start = time.time()
+        self.assertEqual(self.call('/rot', {'n': 3})[0], 200)
+        self.assertEqual(self.call('/key', {'name': 'MENU'})[0], 200)
+        self.assertLess(time.time() - start, 0.6)
+        time.sleep(1.5)
+        self.assertEqual(len(self.session.guest.sent), 3 + 2)        # nothing lost: 3 detents, key down and up
+
     def test_bad_input_is_400_and_nothing_is_sent(self):
         self.unit()
         for path, body in (('/key', {'name': 'x\nquit'}), ('/key', {}), ('/rot', {'n': 21}), ('/rot', {'n': 0}),
@@ -132,6 +143,21 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(self.session.quits, 0)
         self.assertEqual(self.call('/stop', {'force': True})[0], 200)
         self.assertTrue(self.session.quit_seen.wait(5))
+
+    def test_failed_start_says_why(self):
+        self.http.agent.start_cmd = ['sh', '-c', 'echo boot image missing >&2; exit 1']
+        with mock.patch.object(paths, 'VAR', self.dir):
+            self.assertEqual(self.call('/start', {})[0], 200)
+            self.http.agent.proc.wait(5)
+            s = self.call('/status')[1]
+        self.assertEqual(s['state'], 'stopped')
+        self.assertIn('boot image missing', s['error'])
+
+    def test_unit_that_does_not_answer_is_hung_not_stopped(self):
+        self.unit()
+        self.session.status = lambda ready: 1 / 0
+        self.assertEqual(self.call('/status')[1]['state'], 'hung')
+        self.assertEqual(self.call('/start', {})[0], 409)
 
     def test_start_when_running_is_409(self):
         self.unit()

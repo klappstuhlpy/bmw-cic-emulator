@@ -14,6 +14,8 @@ public partial class MainWindow : Window
     private string _state = "stopped";
     private string _problem = "";
     private readonly SemaphoreSlim _keys = new(1);      // presses arrive in the order they were made
+    private long _lastTurn, _lastActivity;              // Environment.TickCount64
+    private byte[] _frame = [];
     private double _shape = 480.0 / 1280.0;             // height / width of the CIC screen, updated from each frame
 
     public MainWindow()
@@ -30,7 +32,9 @@ public partial class MainWindow : Window
         {
             if (Keyboard.Modifiers != ModifierKeys.None || KeyMap.Translate(e.Key) is not { } entry) return;
             e.Handled = true;
-            if (!e.IsRepeat || entry.Repeats) await Send(entry);
+            if (e.IsRepeat && (!entry.Repeats || Environment.TickCount64 - _lastTurn < 90)) return;      // the CIC follows ~11 detents/s
+            _lastTurn = Environment.TickCount64;
+            await Send(entry);
         };
     }
 
@@ -53,9 +57,14 @@ public partial class MainWindow : Window
         {
             // one request at a time: a slow emulator slows the picture, nothing piles up
             if (_state != "stopped")
-                try { Show(await _agent.Screen()); }
+                try
+                {
+                    var frame = await _agent.Screen();
+                    if (!frame.AsSpan().SequenceEqual(_frame)) { Show(_frame = frame); _lastActivity = Environment.TickCount64; }
+                }
                 catch (Exception e) when (e is HttpRequestException or TaskCanceledException or NotSupportedException or IOException) { await Task.Delay(1000); }
-            await Task.Delay(200);
+            // every frame costs the emulator CPU: fast only while the picture moves or keys are pressed
+            await Task.Delay(Environment.TickCount64 - _lastActivity < 1000 ? 30 : 300);
         }
     }
 
@@ -69,9 +78,11 @@ public partial class MainWindow : Window
                 _state = s.GetProperty("state").GetString()!;
                 var ready = s.GetProperty("hmi_ready").GetBoolean();
                 StartButton.IsEnabled = _state == "stopped";
-                StopButton.IsEnabled = _state == "running";
-                if (_state == "stopped") Screen.Source = null;
-                Status($"unit {_agent.Settings.Unit}: {(_state == "running" ? ready ? "ready" : "booting" : _state)}");
+                StopButton.IsEnabled = _state is "running" or "hung";
+                if (_state == "stopped") { Screen.Source = null; _frame = []; }
+                var shown = _state switch { "running" => ready ? "ready" : "booting", "hung" => "not answering", _ => _state };
+                var error = s.TryGetProperty("error", out var why) ? "\n" + why.GetString() : "";
+                Status($"unit {_agent.Settings.Unit}: {shown}{error}");
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { Status("agent does not answer: " + e.Message); }
             await Task.Delay(2000);
@@ -107,6 +118,7 @@ public partial class MainWindow : Window
     private async Task Send(KeyMap.Entry entry)
     {
         if (_agent is not { Alive: true } || _state != "running") return;
+        _lastActivity = Environment.TickCount64;
         await _keys.WaitAsync();
         try { await _agent.Post(entry.Path, entry.Body); _problem = ""; }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { _problem = e.Message; }

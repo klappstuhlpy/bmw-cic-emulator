@@ -42,15 +42,36 @@ class Agent:
             raise Refused(409, r or 'no reply from the emulator')
         return r
 
+    def press(self, line):
+        """input: the server acts at once but answers after its pauses, so only an immediate ERR is waited for"""
+        try:
+            self.send(line, 0.1)
+        except Refused as e:
+            if not isinstance(e.__context__, TimeoutError):
+                raise
+
     def status(self):
         s = {'state': 'stopped', 'unit': self.unit, 'hmi_ready': False}
+        code = self.proc.poll() if self.proc else None
         try:
             s['hmi_ready'] = bool(json.loads(self.send('status', 30)).get('hmi_ready'))
             s['state'] = 'running'
-        except (Refused, ValueError):
-            if self.proc and self.proc.poll() is None:
+        except (Refused, ValueError) as e:
+            if self.proc and code is None:
                 s['state'] = 'starting'
+            elif not (isinstance(e, Refused) and isinstance(e.__context__, SystemExit)):
+                s['state'] = 'hung'                        # there is a session, it does not answer
+            elif code:
+                s['error'] = self.log_tail()
         return s
+
+    def log_tail(self):
+        try:
+            with open(os.path.join(paths.VAR, 'workbench-run.log'), 'rb') as f:
+                f.seek(max(f.seek(0, 2) - 1500, 0))
+                return 'the emulator did not start:\n' + '\n'.join(f.read().decode('utf-8', 'replace').splitlines()[-6:])
+        except OSError:
+            return 'the emulator did not start'
 
     def screen(self):
         with open(self.send('shot workbench'), 'rb') as f:
@@ -79,19 +100,19 @@ class Agent:
             self.send('quit', 30)
 
     def key(self, body):
-        self.send('key ' + _name(body))
+        self.press('key ' + _name(body))
 
     def hold(self, body):
         secs = body.get('secs')
         if not isinstance(secs, (int, float)) or not 0 < secs <= 10:
             raise Refused(400, 'secs: 0 to 10')
-        self.send('hold %s %s' % (_name(body), secs))
+        self.press('hold %s %s' % (_name(body), secs))
 
     def rot(self, body):
         n = body.get('n')
         if not isinstance(n, int) or not 0 < abs(n) <= 20:
             raise Refused(400, 'n: 1 to 20 detents, negative turns left')
-        self.send('rot %d' % n)
+        self.press('rot %d' % n)
 
 
 def _name(body):
@@ -148,7 +169,9 @@ def make_server(unit, token, start_cmd, run_dir):
         def log_message(self, *a):
             pass
 
-    return ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.agent = agent
+    return server
 
 
 def main():
