@@ -1,4 +1,5 @@
 bin/
 obj/
 local.json
+routes.json
 __pycache__/

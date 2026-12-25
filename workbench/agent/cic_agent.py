@@ -5,6 +5,7 @@ import argparse
 import ftplib
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -58,6 +59,27 @@ class Agent:
             return self.client().send('sh ' + cmd, 90)
         except OSError as e:
             raise Refused(503, 'the emulator does not answer: %s' % e)
+
+    def shell(self, body):
+        """one guest command, in its own shell without input: a syntax error or a waiting command cannot wedge the console"""
+        cmd = body.get('cmd')
+        ok = isinstance(cmd, str) and cmd.strip() and cmd.isascii() and cmd.isprintable()
+        line = "ksh -c '%s' </dev/null" % cmd.replace("'", "'\\''") if ok else ''
+        if not ok or len(line) > 220:      # the console takes ~255 and the end marker needs its share; a cut line waits for its quote
+            raise Refused(400, 'cmd: one line of ASCII, at most 200 characters (a quote counts as four)')
+        return {'output': self.sh(line)}
+
+    def health(self, body):
+        """on request only: every look types on the unit's console.  No free disk space: the guest has no df."""
+        try:
+            run = json.loads(self.send('status', 30))
+        except ValueError:
+            raise Refused(503, 'the emulator does not answer')
+        mem = re.search(r'FreeMem:(\S+)', self.sh('pidin info'))
+        debug = self.sh('ls -l /mnt/hbdebug /mnt/hbdebug/core')
+        return {'resets': run.get('resets', 0), 'reboots': len(run.get('reboots') or []), 'free_mem': mem.group(1) if mem else '?',
+                'processes': self.sh('pidin -f aN').replace('\r', '').rstrip(),
+                'dumps': [l.strip() for l in debug.splitlines() if l.strip().endswith('.core') or 'PidinRESET' in l]}
 
     def status(self):
         s = {'state': 'stopped', 'unit': self.unit, 'hmi_ready': False}
@@ -227,7 +249,7 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None):
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
     gets = {'/status': agent.status, '/screen': agent.screen}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/logs': agent.logs, '/run': agent.run,
+    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):

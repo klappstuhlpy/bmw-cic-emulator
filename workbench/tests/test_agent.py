@@ -244,5 +244,37 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(self.call('/start', {})[0], 409)
 
 
+
+class ShellHealthTest(unittest.TestCase):
+    setUp, unit, call = AgentTest.setUp, AgentTest.unit, AgentTest.call
+
+    def test_shell_runs_one_command_in_its_own_shell(self):
+        """a subshell with no input: a syntax error or a waiting command cannot wedge the unit's console"""
+        self.unit()
+        self.session.guest.answers['pidin'] = 'out'
+        self.assertEqual(self.call('/sh', {'cmd': "echo it's; pidin"}), (200, {'output': 'out'}))
+        self.assertEqual(self.session.guest.cmds, ["ksh -c 'echo it'\\''s; pidin' </dev/null"])
+
+    def test_shell_refuses_what_the_console_line_cannot_carry(self):
+        self.unit()
+        for cmd in ('', '  ', 'a\nquit', 'x' * 201, None, 5, 'echo ' + "'" * 60, 'echo \u20ac'):    # quotes grow fourfold when wrapped
+            self.assertEqual(self.call('/sh', {'cmd': cmd})[0], 400, cmd)
+        self.assertEqual(self.session.guest.cmds, [])
+
+    def test_health(self):
+        self.unit()
+        self.session.status = lambda ready: {'hmi_ready': ready, 'resets': 1, 'reboots': []}
+        self.session.guest.answers.update({
+            'pidin info': 'CPU:SH  Release:6.3.2  FreeMem:152Mb/256Mb BootTime:x\nProcessor1: SH4',
+            'pidin -f aN': '     pid name\n       1 procnto\n  593943 sr/Hmi/bin/HmiMain',
+            'ls -l': 'ls: No such file or directory (/mnt/hbdebug/core)\n-rw-r--r--  1 root root 292000 Dec 25 00:02 HmiMain.core\n'
+                     '-rw-r--r--  1 root root 10 Dec 25 00:02 data01'})
+        code, h = self.call('/health', {})
+        self.assertEqual(code, 200)
+        self.assertEqual((h['resets'], h['reboots'], h['free_mem']), (1, 0, '152Mb/256Mb'))
+        self.assertEqual(h['processes'], '     pid name\n       1 procnto\n  593943 sr/Hmi/bin/HmiMain')
+        self.assertEqual(h['dumps'], ['-rw-r--r--  1 root root 292000 Dec 25 00:02 HmiMain.core'])
+
+
 if __name__ == '__main__':
     unittest.main()

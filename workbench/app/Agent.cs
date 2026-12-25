@@ -29,7 +29,7 @@ public sealed class Agent : IDisposable
         process.BeginErrorReadLine();
     }
 
-    private static string Root()
+    public static string Root()
     {
         for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
             if (File.Exists(Path.Combine(d.FullName, "workbench", "agent", "run.sh"))) return d.FullName;

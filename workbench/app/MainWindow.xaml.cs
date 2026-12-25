@@ -20,6 +20,11 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, string> _logs = [];
     private string _source = "console";
     private FilesWindow? _files;
+    private ToolsWindow? _tools;
+    private Dictionary<string, List<Routes.Step>> _routes = [];
+    private List<Routes.Step>? _recording;
+    private long? _lastPress;
+    private bool _playing;
     private bool _restart;                              // start again once the unit has stopped
     private string _task = "";                          // "name: state" of the last build or push
     private double _shape = 480.0 / 1280.0;             // height / width of the CIC screen, updated from each frame
@@ -107,6 +112,69 @@ public partial class MainWindow : Window
         _files.Activate();
     }
 
+    private void OnTools(object sender, RoutedEventArgs e)
+    {
+        if (_tools == null)
+        {
+            _tools = new ToolsWindow(_agent!) { Owner = this };
+            _tools.Closed += (_, _) => _tools = null;
+        }
+        _tools.Show();
+        _tools.Activate();
+    }
+
+    private static string RoutesFile => Path.Combine(Agent.Root(), "workbench", "routes.json");
+
+    private void ShowRoutes()
+    {
+        var name = RouteName.Text;
+        RouteName.ItemsSource = _routes.Keys.Order().ToList();
+        RouteName.Text = name;
+    }
+
+    private void OnRecord(object sender, RoutedEventArgs e)
+    {
+        var name = RouteName.Text.Trim();
+        OnScreenClick(this, null!);                       // the keyboard drives the CIC again
+        if (_recording == null)
+        {
+            if (name == "") { _problem = "type a name for the route first"; Status(""); return; }
+            (_recording, _lastPress, _problem) = ([], null, "");
+            RecordButton.Content = "■ Save";
+            PlayButton.IsEnabled = RouteName.IsEnabled = false;
+            return;
+        }
+        if (_recording.Count > 0)
+        {
+            _routes[name] = _recording;
+            try { Routes.Save(RoutesFile, _routes); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _problem = ex.Message; }
+            ShowRoutes();
+        }
+        _recording = null;
+        RecordButton.Content = "● Record";
+        PlayButton.IsEnabled = RouteName.IsEnabled = true;
+    }
+
+    private async void OnPlay(object sender, RoutedEventArgs e)
+    {
+        OnScreenClick(this, null!);
+        if (_playing) { _playing = false; return; }
+        if (!_routes.TryGetValue(RouteName.Text.Trim(), out var steps)) return;
+        _playing = true;
+        PlayButton.Content = "■ Stop";
+        RecordButton.IsEnabled = RouteName.IsEnabled = false;
+        foreach (var step in steps)
+        {
+            await Task.Delay(step.WaitMs);
+            if (!_playing || _state != "running") break;
+            if (KeyMap.All.FirstOrDefault(k => k.Label == step.Label) is { } entry) await Send(entry);
+        }
+        _playing = false;
+        PlayButton.Content = "▶ Play";
+        RecordButton.IsEnabled = RouteName.IsEnabled = true;
+    }
+
     private void ShowLog()
     {
         var follow = LogText.VerticalOffset + LogText.ViewportHeight >= LogText.ExtentHeight - 4;      // not while scrolled up
@@ -136,6 +204,8 @@ public partial class MainWindow : Window
     {
         try { _agent = await Agent.Start(); }
         catch (Exception e) { StatusText.Text = e.Message; return; }
+        try { _routes = Routes.Load(RoutesFile); ShowRoutes(); }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException) { _problem = "routes.json: " + e.Message; }
         foreach (var name in _agent.Settings.Tasks?.Keys ?? Enumerable.Empty<string>())
         {
             var button = new Button { Content = name };
@@ -171,7 +241,7 @@ public partial class MainWindow : Window
                 StartButton.IsEnabled = _state == "stopped";
                 StopButton.IsEnabled = _state is "running" or "hung";
                 RestartButton.IsEnabled = StopButton.IsEnabled;
-                FilesButton.IsEnabled = _state == "running" && ready;
+                FilesButton.IsEnabled = ToolsButton.IsEnabled = _state == "running" && ready;
                 _task = s.TryGetProperty("task", out var t) ? $"   |   {t.GetProperty("name").GetString()}: {t.GetProperty("state").GetString()}" : "";
                 if (_restart && _state == "stopped") { _restart = false; OnStart(this, new RoutedEventArgs()); }
                 if (_state == "stopped")
@@ -220,6 +290,11 @@ public partial class MainWindow : Window
     {
         if (_agent is not { Alive: true } || _state != "running") return;
         _lastActivity = Environment.TickCount64;
+        if (_recording != null)
+        {
+            _recording.Add(new(entry.Label, Routes.Wait(_lastPress, _lastActivity)));
+            _lastPress = _lastActivity;
+        }
         await _keys.WaitAsync();
         try { await _agent.Post(entry.Path, entry.Body); _problem = ""; }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { _problem = e.Message; }
