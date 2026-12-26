@@ -85,3 +85,13 @@ Built, not yet run with a phone.
      if (!file_exists(CPL_DSPLOAD)) { clog("dspload missing (run the installer)"); return 0; }
      if (g_dspload_pid) {
          clog("DSP patch: the dspload started before is waited for");
+--- a/cpl/src/plugin/cpl_hmi.cpp	2026-12-26 23:23:23.951691841 +0100
++++ b/cpl/src/plugin/cpl_hmi.cpp	2026-12-26 23:23:23.951691841 +0100
+@@ -2919,6 +2919,7 @@
+     }
+ }
+ static void aux_start() {
++    if (file_exists("/mnt/hbdebug/dsp-c64avc")) { g_aux = 2; return; }   /* EMULATOR: no AuxIn, auxsrc cannot run */
+     clog("0x80: AuxIn's input AUX1 -> DEC2 (the DRA300's decoder 3): auxsrc starts, the display start waits for it");
+     if (g_aux_pid) {
+         clog_val("auxsrc dec2: the one started before still runs, pid", g_aux_pid);

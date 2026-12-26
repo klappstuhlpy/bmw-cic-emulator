@@ -91,7 +91,7 @@ def parse_sps(nal):
         cl, cr, ct, cb = r.ue(), r.ue(), r.ue(), r.ue(); cx = 2 if cf in (1, 2) else 1; cy = (2 if cf == 1 else 1) * (2 - fmo)
         w -= (cl + cr) * cx; h -= (ct + cb) * cy
     return w, h, prof, lvl, wm * hm * (2 - fmo)
-stream = {'size': None, 'info': None, 'mbx': False, 'key': False}  # mbx: the car's native route (mailbox SEI); key: an IDR came
+stream = {'size': None, 'info': None, 'key': False}  # key: an IDR came
 
 def scan(b, carry):
     """count pictures / IDRs / SPS in a chunk; returns (offset of the first SPS-or-IDR start code or -1, new carry)"""
@@ -101,10 +101,7 @@ def scan(b, carry):
     while i >= 0:
         if i + 5 >= len(s): return first, s[i:]
         t = s[i + 4] & 31
-        if t == 7: stream['mbx'] = stream['key'] = False
-        if t == 6:
-            if i + 23 > len(s): return first, s[i:]
-            if s[i + 7:i + 23] == b'bmw-cic-rgb-mbx1': stream['mbx'] = True      # precedes the IDR slice it comes with
+        if t == 7: stream['key'] = False
         if t == 5: stream['key'] = True
         if t in (1, 5) and s[i + 5] & 0x80:
             st['au'] += 1
@@ -221,18 +218,15 @@ def pacer():
 def decoder():
     global qbytes, drop
     while True:
-        while not (stream['size'] and stream['key']): time.sleep(0.05)     # by the IDR it is known whether a mailbox came
+        while not (stream['size'] and stream['key']): time.sleep(0.05)     # start on a whole picture
         w, h = stream['size']; want_restart.clear()
-        squeeze = []                                   # the DSP's Wide mode: without a mailbox a picture over 800 wide leaves in the
-        if w > 800 and not stream['mbx']:              # 720 columns of its raster; with one it is copied whole (QEMU 0038)
-            w, squeeze = 720, ['-vf', 'scale=720:%d' % h]
         # low latency (measured, docs/research/emulator/aa-notes/aa-inwindow.md): no probing, one thread (frame threads hold frames back), no
         # reordering; the tap ends every picture with an access unit delimiter so the parser emits it at once.  NOT -fflags
         # nobuffer: with ffmpeg 8.1 on a pipe it produces no output at all (measured).  No scaling and no colour conversion:
         # the pictures leave as the decoder made them (QEMU 0026 models the car from there)
         p = subprocess.Popen([FF, '-hide_banner', '-loglevel', 'error', '-flags', 'low_delay',
                               '-probesize', '32', '-analyzeduration', '0', '-threads', '1', '-f', 'h264', '-i', 'pipe:0',
-                              *squeeze, '-pix_fmt', 'yuv420p', '-f', 'rawvideo', '-fps_mode', 'passthrough', 'pipe:1'],
+                              '-pix_fmt', 'yuv420p', '-f', 'rawvideo', '-fps_mode', 'passthrough', 'pipe:1'],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(logf + '.ffmpeg', 'a'), bufsize=0)
         log('decoder pid %d (%dx%d)' % (p.pid, w, h))
         th = threading.Thread(target=decoder_out, args=(p, w, h), daemon=True); th.start()

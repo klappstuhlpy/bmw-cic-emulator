@@ -153,13 +153,13 @@ enum { QO_CTRL = 0x40, QO_SEQ = 0x5c, QO_KICK = 0x60, QO_COPY = 0x64 };
 static volatile unsigned char *hp, *ql;
 static void output(int on) { if (ql) { QO(QO_CTRL) = on ? QO(QO_CTRL) | 1 : QO(QO_CTRL) & ~1u; if (on) QO(QO_KICK) = 1; } }
 /* No mailbox from the host (CarPlay without its native route) and a picture over 800 wide: nothing on the car would show it, so the
- * stand-in shows it full screen itself (on the car the display driver programs these; vidsink squeezed the picture into 720 columns).
+ * stand-in shows it full screen itself, 1:1 (on the car the display driver programs these).
  * EMULATOR ONLY.  ponytail: on top of every HMI layer while the stream lives; follow the HMI's layers if a test needs menus over it */
-static void wide_window(unsigned h)
+static void wide_window(unsigned w, unsigned h)
 {
     if (!ql) return;
-    QO(0x44) = 0; QO(0x48) = 720u | h << 16; QO(0x4c) = 0; QO(0x50) = 1280u | 480u << 16; QO(0x54) = 8;
-    QO(QO_CTRL) = 2;                            /* WEAVE; output() adds the enable bit */
+    QO(0x44) = 0; QO(0x48) = (w + 2u) | h << 16; QO(0x4c) = 0; QO(0x50) = 1280u | 480u << 16; QO(0x54) = 8;
+    QO(QO_CTRL) = 2 | 0x10;                     /* WEAVE, wide (QEMU 0039); output() adds the enable bit */
 }
 static int host_send(const unsigned char *b, unsigned n)
 {
@@ -291,7 +291,7 @@ static void nals(void)                          /* send the complete NAL units w
         D.show[D.sw++ % 256].pts = D.vpts;
         if (!D.frames++) say("first picture %ux%u", D.w, D.h);
         if (D.hd && !D.clock) { text("StartRefClk: avSync:Clk Start Video only"); D.clock = 1; D.clk_us = now_us(); }
-        if (!D.showing && !D.mbx && D.w > 800) wide_window(D.h);
+        if (!D.showing && !D.mbx && D.w > 800) wide_window(D.w, D.h);
         if (!D.showing && (!D.hd || (!D.mbx && D.w > 800))) { D.showing = 1; output(1); }
         if (D.hd && D.mbx) D.mbx[0x70 / 4] = D.frames;
     }

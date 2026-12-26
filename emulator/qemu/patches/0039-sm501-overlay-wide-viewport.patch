@@ -1,0 +1,51 @@
+sm501 overlay: a wide viewport for the emulator's own video stand-in
+
+The car's video path ends at the DM642's 720 column raster.  Without CarPlay's mailbox route the stand-in shows a 1280x480
+stream itself; through the raster it had to be squeezed into 720 columns and stretched back.  QO_CTRL bit 4 lets it show the
+frame 1:1.  Nothing on the car path sets the bit.
+
+--- a/hw/display/sm501.c	2026-12-26 23:22:04.079938815 +0100
++++ b/hw/display/sm501.c	2026-12-26 23:22:04.087866632 +0100
+@@ -482,6 +482,7 @@
+ #define QO_HDR                          4096
+ #define QO_KICK_MS                      3000
+ #define QO_CTRL_FLAGS                   0xe         /* gf_vcap flags << 1: 1 WEAVE, 2 BOB, 4 ODD ONLY */
++#define QO_CTRL_WIDE                    0x10        /* emulator only: a viewport past the 720 raster, shown 1:1 */
+ #define QO_FIELD_NS                     20000000    /* one PAL field */
+ #define QO_I420                         0x30323449  /* "I420" */
+ #define SM501_QL_SIZE                   0x400       /* layer registers (shadow/active copies) */
+@@ -2184,7 +2185,7 @@
+             s->ovl_seq_on = sm501_ovl_seq(s);
+             s->ovl_kick_ms = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+         }
+-        s->qo_ctrl = value & (1 | QO_CTRL_FLAGS);
++        s->qo_ctrl = value & (1 | QO_CTRL_FLAGS | QO_CTRL_WIDE);
+         break;
+     case QO_SRC:
+         s->qo_src = value;
+@@ -2403,6 +2404,7 @@
+  */
+ #define QO_RASTER_W 720
+ #define QO_RASTER_H 576
++#define QO_WIDE_W 1282     /* QO_CTRL_WIDE: 1280 columns, plus the 2 that qo_scale_factors takes off */
+ 
+ static inline int qo_clamp8(int v)
+ {
+@@ -2440,7 +2442,7 @@
+                           int sx, int sy, int sw, int sh, int dw, int dh, int mode, int parity)
+ {
+     const uint8_t *up = yp + (size_t)stride * fh, *vp = up + (size_t)(stride / 2) * ((fh + 1) / 2);
+-    int vis_w = MIN(fw, QO_RASTER_W), vis_h = MIN(fh, QO_RASTER_H);
++    int vis_w = MIN(fw, MAX(QO_RASTER_W, sx + sw)), vis_h = MIN(fh, QO_RASTER_H);
+     uint32_t hf, vf;
+     int X, Y;
+ 
+@@ -2579,7 +2581,7 @@
+     O->y0 = s->qo_dst >> 16;
+     dw = O->dw = O->w = s->qo_dsize & 0xffff;
+     dh = O->h = s->qo_dsize >> 16;
+-    if (sw < 3 || !sh || sx + sw > QO_RASTER_W || sy + sh > QO_RASTER_H || !dw || !dh || dw > 4096 || dh > 4096 ||
++    if (sw < 3 || !sh || sx + sw > (s->qo_ctrl & QO_CTRL_WIDE ? QO_WIDE_W : QO_RASTER_W) || sy + sh > QO_RASTER_H || !dw || !dh || dw > 4096 || dh > 4096 ||
+         O->x0 >= pw || O->y0 >= ph) {
+         return false;
+     }
