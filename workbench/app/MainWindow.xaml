@@ -54,8 +54,8 @@
                 </StackPanel>
             </GroupBox>
         </WrapPanel>
-        <!-- no background: the window is sized to the screen's shape (FitScreen), so there is nothing to fill -->
-        <Border x:Name="ScreenHost" SizeChanged="OnScreenResized" MouseDown="OnScreenClick">
+        <!-- the window is sized to the booted screen's shape (FitScreen); black fills beside a boot frame of another size -->
+        <Border x:Name="ScreenHost" Background="Black" SizeChanged="OnScreenResized" MouseDown="OnScreenClick">
             <Image x:Name="Screen" Stretch="Uniform"/>
         </Border>
     </DockPanel>

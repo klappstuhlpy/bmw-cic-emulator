@@ -35,7 +35,7 @@ public partial class MainWindow : Window
     private bool _playing;
     private bool _restart;                              // start again once the unit has stopped
     private string _task = "";                          // "name: state" of the last build or push
-    private double _shape = 480.0 / 1280.0;             // height / width of the CIC screen, updated from each frame
+    private const double Shape = 480.0 / 1280.0;        // height / width of the CIC screen; boot frames of another size get black bars
 
     public MainWindow()
     {
@@ -348,17 +348,15 @@ public partial class MainWindow : Window
         image.StreamSource = new MemoryStream(png);
         image.EndInit();
         Screen.Source = image;
-        var shape = (double)image.PixelHeight / image.PixelWidth;
-        if (Math.Abs(shape - _shape) > 0.001) { _shape = shape; FitScreen(); }
     }
 
     private void OnScreenResized(object sender, SizeChangedEventArgs e) => FitScreen();
 
-    /// <summary>No bars beside the CIC screen: the window's height follows its width.</summary>
+    /// <summary>No bars beside the booted CIC screen: the window's height follows its width.</summary>
     private void FitScreen()
     {
         if (WindowState != WindowState.Normal || ScreenHost.ActualWidth <= 0) return;
-        var extra = ScreenHost.ActualHeight - ScreenHost.ActualWidth * _shape;
+        var extra = ScreenHost.ActualHeight - ScreenHost.ActualWidth * Shape;
         if (Math.Abs(extra) > 1) Height = Math.Max(MinHeight, ActualHeight - extra);
     }
 
