@@ -40,6 +40,10 @@ Closing the app leaves the emulator running; open it again and it reconnects. **
 
 ## The window
 
+### Units
+The unit box lists the units in `~/cic-var`. A running unit from another var folder (`~/*/var`, for example a test copy)
+appears too; it can be watched and stopped from here but only started from where it belongs.
+
 ### Screen and controls
 The CIC's screen is at the top and keeps its own shape when you resize the window. Below it are the controls, with the
 keyboard key written under each button.
@@ -70,6 +74,12 @@ If the keys do nothing, a text field has the keyboard: click the CIC screen.
 - **Task buttons** (only if you configure them): your own commands, for example build and push. Output appears in the
   `build` log.
 - If the emulator fails to start, the status line shows the last lines of its output.
+
+### USB…
+Gives a USB device of this PC to the unit, for example a Bluetooth/Wi-Fi dongle for a real phone, and gives it back.
+Needs [usbipd-win](https://github.com/dorssel/usbipd-win) 4 or newer. The first time, Windows asks for administrator
+rights to share the device. Keyboards, mice, storage devices and hubs are refused. While a device is with the unit,
+Windows cannot use it: **Return to Windows** when you are done. The unit takes the device at its next start.
 
 ### Logs
 Open **Logs** to follow, live:
@@ -149,8 +159,8 @@ The agent uses only what upstream already offers, so upstream updates keep worki
     bash workbench/sync-upstream.sh
 
 `main` mirrors upstream. The Workbench lives on `workbench`, the default branch. The script updates `main`, merges it into
-`workbench` and runs the tests. Outside `workbench/` and `.github/`, only `emulator/qemu/build.sh` and
-`emulator/cic/qemu.py` differ from upstream.
+`workbench` and runs the tests. Outside `workbench/` and `.github/`, this fork also changes a few emulator files: Linux
+support, and [a real USB device and CarPlay's picture](../README.md#a-real-usb-device-and-carplays-picture).
 
 ## Firmware and license
 

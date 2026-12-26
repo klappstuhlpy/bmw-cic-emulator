@@ -62,6 +62,27 @@ To run your own car's firmware, import it as a profile and add `--profile mycar`
 .venv/bin/cic firmware import private/car-dumps/<date> --name mycar
 ```
 
+## A real USB device and CarPlay's picture
+
+Tried on Linux (WSL2) only, with a Realtek Bluetooth/Wi-Fi dongle and an iPhone.
+
+**USB device.** `CIC_USB=vid:pid cic run ...` hands one device of the host to the guest's USB 2.0 controller. Snapshots are
+off for that run. The user running the emulator needs write access to the device (a udev rule on Linux; under WSL first
+attach it with `usbipd attach --wsl --busid <id>`).
+
+**CarPlay's picture** (with the [bmw-cic-mmi](https://github.com/wdijahah/bmw-cic-mmi) plugin). Rebuild QEMU and the
+image first (`cic qemu build`, `cic image build --enable-apps`). Then:
+
+1. `sh emulator/guest/tools/carplay-pic/build.sh <mmi checkout>` builds the test feeder.
+2. Without a phone: `emulator/guest/tools/carplay-pic/test.py <unit> <cicaalive>` on a running `--enable-apps` unit shows a
+   test pattern and prints `PASS`.
+3. With a phone: apply `plugin-emu.patch` (same folder) to a **copy** of the plugin (`patch -p1`), build it, put
+   `libcicplay.so` and `cicaalive` on the unit and `touch /mnt/hbdebug/dsp-c64avc`. **Emulator only: never on a car.**
+
+The host needs `ffmpeg` (or `CIC_FFMPEG=<path>`).
+
+Known gaps: the iDrive knob does not reach CarPlay, and the picture stays on screen after the phone disconnects.
+
 ## Documents
 
 | document | for |
