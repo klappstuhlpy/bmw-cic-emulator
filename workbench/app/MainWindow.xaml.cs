@@ -15,7 +15,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, UnitItem> _units = [];
     private bool _listing;                              // the unit list is being rebuilt: not the user's choice
 
-    private sealed record UnitItem(string Name, string Profile, bool Running)
+    private sealed record UnitItem(string Name, string Profile, bool Running, string Var)
     {
         public override string ToString() => Running ? "● " + Name : "    " + Name;
     }
@@ -279,7 +279,8 @@ public partial class MainWindow : Window
     private async Task ListUnits()
     {
         var units = (await _agent!.Units()).EnumerateArray().Select(u => new UnitItem(u.GetProperty("name").GetString()!,
-            u.GetProperty("profile").GetString()!, u.GetProperty("running").GetBoolean())).ToList();
+            u.GetProperty("profile").GetString()!, u.GetProperty("running").GetBoolean(),
+            u.GetProperty("var").GetString()!)).ToList();
         if (units.SequenceEqual(_units.Values) || UnitBox.IsDropDownOpen) return;
         _units.Clear();
         foreach (var u in units) _units[u.Name] = u;
@@ -292,8 +293,8 @@ public partial class MainWindow : Window
     /// <summary>The unit's agent, started on first use.  Agents stay for the life of the window.</summary>
     private async Task<Agent> AgentFor(UnitItem unit)
     {
-        if (_agents.TryGetValue(unit.Name, out var agent) && agent.Alive) return agent;
-        return _agents[unit.Name] = await Agent.Start(unit.Name, unit.Profile);
+        if (_agents.TryGetValue(unit.Name, out var agent) && agent.Alive && agent.Var == unit.Var) return agent;
+        return _agents[unit.Name] = await Agent.Start(unit.Name, unit.Profile, unit.Var);
     }
 
     private async void OnUnit(object sender, SelectionChangedEventArgs e)

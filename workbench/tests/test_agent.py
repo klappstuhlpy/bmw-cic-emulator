@@ -105,6 +105,23 @@ class AgentTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
 
+    def test_units_of_other_folders_are_listed_only_while_running(self):
+        home, other = os.path.join(self.dir, 'home'), os.path.join(self.dir, 'x', 'var')
+        for var, name in ((home, 'car'), (other, 'idle'), (other, 'live'), (other, 'car')):
+            os.makedirs(os.path.join(var, 'units', name))
+            with open(os.path.join(var, 'units', name, 'unit.json'), 'w') as f:
+                f.write('{}')
+        os.makedirs(os.path.join(other, 'ctl'))
+        open(os.path.join(other, 'ctl', 'live-%d.sock' % os.getpid()), 'w').close()
+        agent = cic_agent.Agent('t', ['false'], self.dir, home, [os.path.join(self.dir, '*', 'var')])
+        self.assertEqual([(u['name'], u['var'], u['running']) for u in agent.units()['units']],
+                         [('car', '', False), ('live', other, True)])
+
+    def test_start_refuses_a_unit_of_another_folder(self):
+        agent = cic_agent.Agent('t', ['false'], self.dir, os.path.join(self.dir, 'elsewhere'))
+        with self.assertRaises(cic_agent.Refused):
+            agent.start({})
+
     def test_missing_token_is_401(self):
         self.unit()
         self.assertEqual(self.call('/status', token='')[0], 401)

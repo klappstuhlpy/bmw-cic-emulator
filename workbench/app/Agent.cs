@@ -19,6 +19,7 @@ public sealed class Agent : IDisposable
     public Settings Settings { get; }
     public bool Alive => !_disposed && !_process.HasExited;     // the window's loops still ask after Dispose
     private bool _disposed;
+    public string Var { get; private init; } = "";   // "" = the home folder, ~/cic-var
     public string Errors { get { lock (_errors) return _errors.ToString().Trim(); } }
 
     private Agent(Process process, Settings settings)
@@ -38,7 +39,7 @@ public sealed class Agent : IDisposable
     }
 
     /// <summary>The agent of one unit; without a name, of the unit in local.json.</summary>
-    public static async Task<Agent> Start(string? unit = null, string? profile = null)
+    public static async Task<Agent> Start(string? unit = null, string? profile = null, string var = "")
     {
         var root = Root();
         var file = Path.Combine(root, "workbench", "local.json");
@@ -51,7 +52,7 @@ public sealed class Agent : IDisposable
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
         };
-        foreach (var a in new[] { "-d", s.Distro, "--cd", root, "--exec", "bash", "workbench/agent/run.sh", "--unit", s.Unit, "--profile", s.Profile })
+        foreach (var a in new[] { "-d", s.Distro, "--cd", root, "--exec", "env", var == "" ? "CIC_VAR=" : "CIC_VAR=" + var, "bash", "workbench/agent/run.sh", "--unit", s.Unit, "--profile", s.Profile })
             start.ArgumentList.Add(a);
         if (s.Apps) start.ArgumentList.Add("--apps");
         if (s.RunDir != "") { start.ArgumentList.Add("--run-dir"); start.ArgumentList.Add(s.RunDir); }
@@ -68,7 +69,7 @@ public sealed class Agent : IDisposable
             start.ArgumentList.Add($"{name}={command}");
         }
 
-        var agent = new Agent(Process.Start(start)!, s);
+        var agent = new Agent(Process.Start(start)!, s) { Var = var };
         var line = await agent._process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(90));
         if (line == null || !line.StartsWith('{'))
         {

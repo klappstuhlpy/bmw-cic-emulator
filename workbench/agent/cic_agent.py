@@ -3,6 +3,7 @@
 Uses only upstream's public surface: cic.control.Client (the socket protocol) and `python -m cic run`."""
 import argparse
 import ftplib
+import glob
 import json
 import os
 import re
@@ -23,9 +24,24 @@ from files import Files, Refused  # noqa: E402
 TAIL = 65536            # how much of a log the first read takes
 
 
+def running(var, name):
+    """whether a session of this unit has its control socket under `var` (control.locate knows only our own)"""
+    for sock in glob.glob(os.path.join(var, 'ctl', glob.escape(name) + '-*.sock')):
+        m = re.fullmatch(re.escape(name) + r'-(\d+)\.sock', os.path.basename(sock))
+        if m:
+            try:
+                os.kill(int(m.group(1)), 0)
+                return True
+            except OSError:
+                pass
+    return False
+
+
 class Agent:
-    def __init__(self, unit, start_cmd, run_dir):
+    def __init__(self, unit, start_cmd, run_dir, home=None, more_vars=()):
         self.unit, self.start_cmd, self.run_dir = unit, start_cmd, run_dir
+        # home: the var whose units are always listed; more_vars: globs of other var folders, listed while running
+        self.home, self.more_vars = home or paths.VAR, more_vars
         self.proc = None                                  # the `cic run` we started, until its socket appears
         self.lock = threading.Lock()                      # one start/stop at a time
         self.logs_files = {}                              # name -> guest path, from the command line only
@@ -82,20 +98,23 @@ class Agent:
                 'dumps': [l.strip() for l in debug.splitlines() if l.strip().endswith('.core') or 'PidinRESET' in l]}
 
     def units(self):
-        """every unit on this computer and whether it has a session"""
-        out = []
-        for name in sorted(os.listdir(paths.UNITS)) if os.path.isdir(paths.UNITS) else []:
-            try:
-                with open(os.path.join(paths.UNITS, name, 'unit.json')) as f:
-                    profile = json.load(f).get('profile') or paths.DEFAULT_PROFILE
-            except (OSError, ValueError):
-                continue
-            try:
-                control.Client.for_unit(name)
-                running = True
-            except SystemExit:
-                running = False
-            out.append({'name': name, 'profile': profile, 'running': running})
+        """every unit of the home folder, and the running ones of other var folders (test copies)"""
+        out, seen = [], set()
+        others = sorted(v for pattern in self.more_vars for v in glob.glob(pattern))
+        for var in [self.home] + others:
+            foreign = os.path.realpath(var) != os.path.realpath(self.home)
+            units = os.path.join(var, 'units')
+            for name in sorted(os.listdir(units)) if os.path.isdir(units) else []:
+                try:
+                    with open(os.path.join(units, name, 'unit.json')) as f:
+                        profile = json.load(f).get('profile') or paths.DEFAULT_PROFILE
+                except (OSError, ValueError):
+                    continue
+                live = running(var, name)
+                if name in seen or (foreign and not live):
+                    continue
+                seen.add(name)
+                out.append({'name': name, 'profile': profile, 'running': live, 'var': var if foreign else ''})
         return {'units': out}
 
     def status(self):
@@ -189,6 +208,8 @@ class Agent:
         usb = body.get('usb')
         if usb is not None and not (isinstance(usb, str) and re.fullmatch('[0-9a-f]{4}:[0-9a-f]{4}', usb)):
             raise Refused(400, 'usb: vid:pid in hex')
+        if os.path.realpath(paths.VAR) != os.path.realpath(self.home):
+            raise Refused(409, 'this unit belongs to another folder (%s): start it from there' % paths.VAR)
         with self.lock:
             if self.status()['state'] != 'stopped':
                 raise Refused(409, 'the unit is already running')
@@ -264,8 +285,8 @@ def _name(body):
     return body['name']
 
 
-def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None):
-    agent = Agent(unit, start_cmd, run_dir)
+def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None, home=None, more_vars=()):
+    agent = Agent(unit, start_cmd, run_dir, home, more_vars)
     agent.logs_files = dict(logs_files or {})
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
@@ -335,7 +356,8 @@ def main():
         logs.setdefault('apps', '/mnt/hbuser/cicapps/log/cicsup.log')
     cmd = [sys.executable, '-m', 'cic', 'run', o.unit, '--profile', o.profile, '--headless'] + (['--enable-apps'] if o.apps else [])
     token = secrets.token_hex(16)
-    server = make_server(o.unit, token, cmd, os.path.abspath(os.path.expanduser(o.run_dir)), logs, dict(t.split('=', 1) for t in o.task))
+    server = make_server(o.unit, token, cmd, os.path.abspath(os.path.expanduser(o.run_dir)), logs, dict(t.split('=', 1) for t in o.task),
+                         os.path.expanduser('~/cic-var'), [os.path.expanduser('~/*/var')])
     print(json.dumps({'port': server.server_port, 'token': token}), flush=True)
 
     def until_app_closes():                          # the app holds our stdin open
