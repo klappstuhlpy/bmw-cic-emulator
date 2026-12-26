@@ -36,13 +36,15 @@ public sealed class Agent : IDisposable
         throw new InvalidOperationException("workbench/agent/run.sh not found above " + AppContext.BaseDirectory);
     }
 
-    public static async Task<Agent> Start()
+    /// <summary>The agent of one unit; without a name, of the unit in local.json.</summary>
+    public static async Task<Agent> Start(string? unit = null, string? profile = null)
     {
         var root = Root();
         var file = Path.Combine(root, "workbench", "local.json");
         var s = File.Exists(file)
             ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(file), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!
             : new Settings();
+        if (unit != null) s = s with { Unit = unit, Profile = profile ?? s.Profile };
         var start = new ProcessStartInfo("wsl.exe")
         {
             UseShellExecute = false, CreateNoWindow = true,
@@ -93,6 +95,9 @@ public sealed class Agent : IDisposable
 
     public async Task<JsonElement> Status() =>
         JsonDocument.Parse(await (await Check(await _http.GetAsync("/status"))).Content.ReadAsStringAsync()).RootElement;
+
+    public async Task<JsonElement> Units() =>
+        JsonDocument.Parse(await (await Check(await _http.GetAsync("/units"))).Content.ReadAsStringAsync()).RootElement.GetProperty("units");
 
     public async Task<JsonElement> Logs(Dictionary<string, long> offsets) =>
         JsonDocument.Parse(await Post("/logs", new { offsets })).RootElement.GetProperty("sources");

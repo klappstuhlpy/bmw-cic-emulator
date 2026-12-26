@@ -25,6 +25,10 @@
  * the stream names a mailbox page; every picture is written into one of the host's three buffers in graphics memory (QEMU 0038 does the
  * decoder's PCI writes) and announced there.  No video port, no overlay.
  *
+ * The same driver also serves /dev/dspipc/dra300.0, the audio DSP, as far as a player needs to open decoder 3 and feed it: every
+ * command is acknowledged, every buffer is returned at once, the audio is dropped.  Commands: bmw-cic-mmi cpl/src/cic/dra300_pcm.c
+ * (from disassembly of the car's writer; never run on a car).
+ *
  * NOT modelled: DSP load and timing, audio output (audio is accepted and dropped).  ASSUMED, no evidence: AUDIO_FULL, the amount of
  * audio that starts the clock; which command channel an event arrives on (0x15).
  * EMULATOR ONLY.  usage: dev-dspipc [-v]   (installed under the car's name) */
@@ -62,10 +66,13 @@ static uint64_t now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC,
 
 /* ---------------- endpoints ---------------- */
 enum { K_DIR, K_CTRL, K_CMD, K_STREAM };
+enum { DEV_DM642, DEV_DRA300 };
+static iofunc_attr_t dra300_mount;              /* its address is the resmgr handle that marks the audio DSP's path */
 #define QN 64
 typedef struct ep {
     iofunc_attr_t attr;                         /* first: ocb->attr is the endpoint */
     int kind, chan, in, opens;
+    int dev;                                    /* DEV_DM642 or DEV_DRA300 */
     int wait_id;                                /* rcvid of a blocked 0xc2200506, 0 = none */
     unsigned qr, qw; unsigned char (*q)[RX];
     struct ep *next;
@@ -73,13 +80,13 @@ typedef struct ep {
 static ep *eps;
 static resmgr_connect_funcs_t cf; static resmgr_io_funcs_t iof;
 
-static ep *ep_get(int kind, int chan, int in)
+static ep *ep_get(int dev, int kind, int chan, int in)
 {
     ep *e;
-    for (e = eps; e; e = e->next) if (e->kind == kind && e->chan == chan && e->in == in) return e;
+    for (e = eps; e; e = e->next) if (e->dev == dev && e->kind == kind && e->chan == chan && e->in == in) return e;
     if (!(e = calloc(1, sizeof *e))) return 0;
     iofunc_attr_init(&e->attr, (kind == K_DIR ? S_IFDIR | 0755 : S_IFCHR | 0666), 0, 0);
-    e->kind = kind; e->chan = chan; e->in = in;
+    e->dev = dev; e->kind = kind; e->chan = chan; e->in = in;
     if (in && !(e->q = calloc(QN, RX))) { free(e); return 0; }
     e->next = eps; eps = e;
     return e;
@@ -98,7 +105,7 @@ static void push(ep *e, const unsigned char *d)                 /* mu held */
     if (e->qw - e->qr >= QN) { say("message lost: nobody reads channel 0x%x", e->chan); return; }
     memcpy(e->q[e->qw++ % QN], d, RX);
 }
-static void message(unsigned id, uint32_t type, const void *body, unsigned n)   /* DSP -> host, mu held */
+static void message(unsigned id, uint32_t type, const void *body, unsigned n)   /* video DSP -> host, mu held */
 {
     unsigned char d[RX]; uint32_t v;
     if (n > 0xe0) n = 0xe0;
@@ -107,15 +114,15 @@ static void message(unsigned id, uint32_t type, const void *body, unsigned n)   
     v = (0x10 + n + 3) & ~3u; memcpy(d + 16, &v, 4);
     d[42] = d[43] = 0xff; d[44] = 0xad; d[46] = (unsigned char)id; d[48] = 2; d[50] = (unsigned char)(n + 4);
     memcpy(d + 40 + 0x0c, &type, 4); memcpy(d + 40 + 0x10, body, n);
-    push(ep_get(K_CMD, 0x15, 1), d);
+    push(ep_get(DEV_DM642, K_CMD, 0x15, 1), d);
 }
 static void event(uint32_t type, uint32_t code) { message(0xe7, type, &code, 4); }
 static void text(const char *s) { message(0x81, 0, s, strlen(s) + 1); }
 
 /* ---------------- shared memory ---------------- */
 #define NMEM 16
-static struct { int used; unsigned size; unsigned char *p; char name[32]; } mem[NMEM];
-static int mem_new(unsigned size, char *name)
+static struct { int used, dev; unsigned size; unsigned char *p; char name[32]; } mem[NMEM];
+static int mem_new(int dev, unsigned size, char *name)
 {
     int i, fd;
     for (i = 0; i < NMEM && mem[i].used; i++) ;
@@ -124,7 +131,7 @@ static int mem_new(unsigned size, char *name)
     shm_unlink(mem[i].name);
     if ((fd = shm_open(mem[i].name, O_RDWR | O_CREAT, 0666)) < 0) return 0;
     if (ftruncate(fd, size) || (mem[i].p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED) { close(fd); shm_unlink(mem[i].name); return 0; }
-    close(fd); mem[i].used = 1; mem[i].size = size; strcpy(name, mem[i].name);
+    close(fd); mem[i].used = 1; mem[i].dev = dev; mem[i].size = size; strcpy(name, mem[i].name);
     return i + 1;
 }
 static void mem_del(int id)
@@ -345,6 +352,26 @@ static void command(const unsigned char *c, unsigned size)
     default: say("command 0x%x is not one we know: ignored", id);
     }
 }
+/* ---------------- the audio DSP (DRA300) ---------------- */
+static struct { unsigned long bytes; } A;
+/* reply: the request's header (block 0xF0, decoder, id) with the payload, on the command channel.  mu held */
+static void dra300_command(const unsigned char *c, unsigned size)
+{
+    unsigned char d[RX], *m = d + 40; unsigned id, n = 1, i; uint32_t v;
+    if (size < 0x10 || c[4] != 0xf0 || c[8] != 2) { say("audio: a command that is not an AudioDecoder request (%u bytes) ignored", size); return; }
+    id = c[6] | c[7] << 8;
+    memset(d, 0, sizeof d);
+    if (id == 0xd0) A.bytes = 0;                /* RESET_CONSUMED_BYTES */
+    if (id == 0xa7) {                           /* time info, big endian: +0xc decoded, +0x10 elapsed, +0x14 level, +0x1c consumed */
+        n = 20;                                 /* ponytail: level always 0 and all consumed; no playout clock until a test needs one */
+        for (i = 0; i < 4; i++) m[0x1c + i] = (unsigned char)(A.bytes >> (24 - 8 * i));
+    }
+    v = 1; memcpy(d, &v, 4); memcpy(d + 8, &v, 4);
+    v = (0x10 + n + 3) & ~3u; memcpy(d + 16, &v, 4);
+    m[2] = m[3] = 0xff; m[4] = 0xf0; m[5] = c[5]; m[6] = c[6]; m[7] = c[7]; m[8] = 2; m[10] = (unsigned char)n;
+    if (verbose || id == 0xa0) say("audio: command 0x%x%s", id, id == 0xa0 ? " (start)" : "");
+    push(ep_get(DEV_DRA300, K_CMD, 0x15, 1), d);
+}
 static void *ticker(void *u)                    /* the DSP's time reports: time stamp of the picture on screen, 45 kHz (~20/s) */
 {
     (void)u;
@@ -391,13 +418,13 @@ static int pci_msg(resmgr_context_t *ctp, io_msg_t *msg, RESMGR_OCB_T *ocb)
 static int dsp_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *h, void *extra)
 {
     const char *p = msg->connect.path; unsigned ch; char dir, tail; ep *e; int rc;
-    (void)h;
+    int dev = h == (RESMGR_HANDLE_T *)&dra300_mount ? DEV_DRA300 : DEV_DM642;
     while (*p == '/') p++;
     pthread_mutex_lock(&mu);
-    if (!*p) e = ep_get(K_DIR, 0, 0);
-    else if (!strcmp(p, "ctrl")) e = ep_get(K_CTRL, 0, 0);
-    else if (sscanf(p, "command_%8X%c%c", &ch, &dir, &tail) == 2 && (dir == 'i' || dir == 'o')) e = ep_get(K_CMD, ch, dir == 'i');
-    else if (sscanf(p, "stream_%8X%c%c", &ch, &dir, &tail) == 2 && (dir == 'i' || dir == 'o')) e = ep_get(K_STREAM, ch, dir == 'i');
+    if (!*p) e = ep_get(dev, K_DIR, 0, 0);
+    else if (!strcmp(p, "ctrl")) e = ep_get(dev, K_CTRL, 0, 0);
+    else if (sscanf(p, "command_%8X%c%c", &ch, &dir, &tail) == 2 && (dir == 'i' || dir == 'o')) e = ep_get(dev, K_CMD, ch, dir == 'i');
+    else if (sscanf(p, "stream_%8X%c%c", &ch, &dir, &tail) == 2 && (dir == 'i' || dir == 'o')) e = ep_get(dev, K_STREAM, ch, dir == 'i');
     else { pthread_mutex_unlock(&mu); return ENOENT; }
     if (!e) rc = ENOMEM;
     else if ((e->kind == K_CMD || e->kind == K_STREAM) && e->opens) rc = EBUSY;          /* one client per channel */
@@ -411,8 +438,8 @@ static int dsp_close(resmgr_context_t *ctp, void *reserved, RESMGR_OCB_T *ocb)
     pthread_mutex_lock(&mu);
     if (e->opens) e->opens--;
     if (e->wait_id) { MsgError(e->wait_id, EINTR); e->wait_id = 0; }
-    if (e->kind == K_STREAM && !e->in && D.started) { say("client gone without Stop"); dsp_stop(); }
-    if (e->kind == K_CTRL && !e->opens) { int i; for (i = 1; i <= NMEM; i++) mem_del(i); }
+    if (e->dev == DEV_DM642 && e->kind == K_STREAM && !e->in && D.started) { say("client gone without Stop"); dsp_stop(); }
+    if (e->kind == K_CTRL && !e->opens) { int i; for (i = 1; i <= NMEM; i++) if (mem[i - 1].dev == e->dev) mem_del(i); }
     pthread_mutex_unlock(&mu);
     return iofunc_close_ocb_default(ctp, reserved, ocb);
 }
@@ -440,20 +467,29 @@ static int dsp_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb
     case 0xc0500503: {
         char name[32]; int id; uint32_t size;
         if (e->kind != K_CTRL) { rc = EINVAL; break; }
-        memcpy(&size, d, 4); id = mem_new(size, name);
+        memcpy(&size, d, 4); id = mem_new(e->dev, size, name);
         if (!id) { rc = ENOMEM; break; }
         strcpy((char *)d + 8, name); memcpy(d + 72, &id, 4); out = 80; break; }
     case 0x80080504: if (e->kind != K_CTRL) { rc = EINVAL; break; } memcpy(a, d, 4); mem_del((int)a[0]); break;
-    case 0x8004050c: if (e->kind != K_CTRL) { rc = EINVAL; break; } say("reboot"); dsp_stop(); image_load(); break;
+    case 0x8004050c: if (e->kind != K_CTRL || e->dev != DEV_DM642) { rc = EINVAL; break; } say("reboot"); dsp_stop(); image_load(); break;
     case 0x81280505:
         if (e->kind != K_CMD || e->in) { rc = EINVAL; break; }
         memcpy(a, d + 16, 4); if (a[0] > 0x100) { rc = EINVAL; break; }
-        if (e->chan == 0x14) command(d + 40, a[0]);
+        if (e->dev == DEV_DRA300) { if (e->chan == 0x15) dra300_command(d + 40, a[0]); }
+        else if (e->chan == 0x14) command(d + 40, a[0]);
         break;
     case 0x82100507: {
         unsigned char r[RX]; uint32_t cnt, id[2], off[2], sz[2]; int i, bad = 0;
         if (e->kind != K_STREAM || e->in) { rc = EINVAL; break; }
-        memcpy(&cnt, d, 4); if (cnt != 2) { say("a buffer of %u ranges is not one we know", (unsigned)cnt); rc = EINVAL; break; }
+        memcpy(&cnt, d, 4);
+        if (e->dev == DEV_DRA300) {             /* up to 8 ranges; counted, dropped, returned */
+            if (cnt < 1 || cnt > 8) { rc = EINVAL; break; }
+            for (i = 0; i < (int)cnt; i++) { memcpy(&sz[0], d + 32 * i + 36, 4); A.bytes += sz[0]; }
+            memset(r, 0, 16); r[0] = 1; r[8] = 4; memcpy(r + 16, d, 0x210);
+            push(ep_get(DEV_DRA300, K_STREAM, e->chan, 1), r);
+            break;
+        }
+        if (cnt != 2) { say("a buffer of %u ranges is not one we know", (unsigned)cnt); rc = EINVAL; break; }
         for (i = 0; i < 2; i++) {
             memcpy(&id[i], d + 32 * i + 16, 4); memcpy(&off[i], d + 32 * i + 32, 4); memcpy(&sz[i], d + 32 * i + 36, 4);
             if (id[i] < 1 || id[i] > NMEM || !mem[id[i] - 1].used || off[i] > mem[id[i] - 1].size || sz[i] > mem[id[i] - 1].size - off[i]) bad = 1;
@@ -462,7 +498,7 @@ static int dsp_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb
         if (!D.started) say("packet before Start: dropped");
         else if (packet(mem[id[0] - 1].p + off[0], sz[0], mem[id[1] - 1].p + off[1], sz[1])) fail("malformed MPEG packet");
         memset(r, 0, 16); r[0] = 1; r[8] = 4; memcpy(r + 16, d, 0x210);                 /* the buffer is the host's again */
-        push(ep_get(K_STREAM, e->chan, 1), r);
+        push(ep_get(DEV_DM642, K_STREAM, e->chan, 1), r);
         break; }
     case 0xc2200506:
         if (!e->in) { rc = EINVAL; break; }
@@ -495,6 +531,8 @@ int main(int argc, char **argv)
     iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &cf, _RESMGR_IO_NFUNCS, &iof);
     cf.open = dsp_open; iof.devctl = dsp_devctl; iof.close_ocb = dsp_close; iof.unblock = dsp_unblock;
     if (resmgr_attach(dpp, &ra, "/dev/dspipc/dm642.0", _FTYPE_ANY, _RESMGR_FLAG_DIR, &cf, &iof, 0) == -1) { perror("resmgr_attach"); return 1; }
+    iofunc_attr_init(&dra300_mount, S_IFDIR | 0755, 0, 0);
+    if (resmgr_attach(dpp, &ra, "/dev/dspipc/dra300.0", _FTYPE_ANY, _RESMGR_FLAG_DIR, &cf, &iof, &dra300_mount) == -1) { perror("dra300 attach"); return 1; }
     {   static resmgr_connect_funcs_t pc; static resmgr_io_funcs_t pi; static iofunc_attr_t pa;
         iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &pc, _RESMGR_IO_NFUNCS, &pi); pi.msg = pci_msg; iofunc_attr_init(&pa, S_IFNAM | 0666, 0, 0);
         if (resmgr_attach(dpp, &ra, "/dev/pci", _FTYPE_ANY, 0, &pc, &pi, &pa) == -1) { perror("/dev/pci"); return 1; }
