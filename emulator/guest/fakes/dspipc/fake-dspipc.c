@@ -26,10 +26,11 @@
  * decoder's PCI writes) and announced there.  No video port, no overlay.
  *
  * The same driver also serves /dev/dspipc/dra300.0, the audio DSP, as far as a player needs to open decoder 3 and feed it: every
- * command is acknowledged, every buffer is returned at once, the audio is dropped.  Commands: bmw-cic-mmi cpl/src/cic/dra300_pcm.c
- * (from disassembly of the car's writer; never run on a car).
+ * command is acknowledged; the buffers' bytes go to the host (a second cic-hostpipe, emulator/aahost/audiosink.py, which decodes them)
+ * and each buffer comes back when a DSP that plays at the sound's own rate would take the next one.  Commands and packs:
+ * bmw-cic-mmi cpl/src/cic/dra300_pcm.c (from disassembly of the car's writer; never run on a car).
  *
- * NOT modelled: DSP load and timing, audio output (audio is accepted and dropped).  ASSUMED, no evidence: AUDIO_FULL, the amount of
+ * NOT modelled: DSP load and timing, volume, the car's amplifier and audio routing.  ASSUMED, no evidence: AUDIO_FULL, the amount of
  * audio that starts the clock; which command channel an event arrives on (0x15).
  * EMULATOR ONLY.  usage: dev-dspipc [-v]   (installed under the car's name) */
 #include <stdio.h>
@@ -143,6 +144,7 @@ static void mem_del(int id)
 
 /* ---------------- picture output ---------------- */
 #define HP_PHYS 0x04B00000ul
+#define HPA_PHYS 0x04B40000ul
 #define HP_SIZE 0x30000
 #define HP_WIN  0x10000
 #define HR(o)   (*(volatile uint32_t *)(hp + (o)))
@@ -150,7 +152,7 @@ enum { HP_MAGIC = 0x00, HP_STATUS = 0x08, HP_TX_LEN = 0x10, HP_GEN = 0x20, HP_TX
 #define QL_PHYS 0x13ef0000ul
 #define QO(o)   (*(volatile uint32_t *)(ql + (o)))
 enum { QO_CTRL = 0x40, QO_SEQ = 0x5c, QO_KICK = 0x60, QO_COPY = 0x64 };
-static volatile unsigned char *hp, *ql;
+static volatile unsigned char *hp, *ql, *hpa;   /* hpa: the audio DSP's pipe to the host */
 static void output(int on) { if (ql) { QO(QO_CTRL) = on ? QO(QO_CTRL) | 1 : QO(QO_CTRL) & ~1u; if (on) QO(QO_KICK) = 1; } }
 /* No mailbox from the host (CarPlay without its native route) and a picture over 800 wide: nothing on the car would show it, so the
  * stand-in shows it full screen itself, 1:1 (on the car the display driver programs these).
@@ -161,17 +163,20 @@ static void wide_window(unsigned w, unsigned h)
     QO(0x44) = 0; QO(0x48) = (w + 2u) | h << 16; QO(0x4c) = 0; QO(0x50) = 1280u | 480u << 16; QO(0x54) = 8;
     QO(QO_CTRL) = 2 | 0x10;                     /* WEAVE, wide (QEMU 0039); output() adds the enable bit */
 }
-static int host_send(const unsigned char *b, unsigned n)
+static int pipe_send(volatile unsigned char *h, const unsigned char *b, unsigned n)
 {
+#define PR(o) (*(volatile uint32_t *)(h + (o)))
     while (n) {
         uint32_t k = n > HP_WIN ? HP_WIN : n, before;
-        if (!hp || !(HR(HP_STATUS) & 1)) return -1;
-        before = HR(HP_TX_TOTAL); memcpy((void *)(hp + HP_WIN), b, k); HR(HP_TX_LEN) = k;
-        if (HR(HP_TX_TOTAL) - before != k) return -1;
+        if (!h || !(PR(HP_STATUS) & 1)) return -1;
+        before = PR(HP_TX_TOTAL); memcpy((void *)(h + HP_WIN), b, k); PR(HP_TX_LEN) = k;
+        if (PR(HP_TX_TOTAL) - before != k) return -1;
         b += k; n -= k;
     }
     return 0;
+#undef PR
 }
+static int host_send(const unsigned char *b, unsigned n) { return pipe_send(hp, b, n); }
 
 /* ---------------- the DSP ---------------- */
 static struct {
@@ -365,7 +370,36 @@ static void command(const unsigned char *c, unsigned size)
     }
 }
 /* ---------------- the audio DSP (DRA300) ---------------- */
-static struct { unsigned long bytes; } A;
+static struct { unsigned long bytes; uint64_t end_us; } A;   /* end_us: when everything taken so far has been played */
+#define AUDIO_LEAD_US 200000u                   /* a buffer comes back this long before its sound ends */
+#define NHELD 8                                 /* a player has two buffers */
+static struct { int chan; uint64_t due; unsigned char r[RX]; } held[NHELD];
+static unsigned nheld;
+static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+/* microseconds of sound in a range of the DSP's pseudo packs: a 32 B header, the payload padded to 4, zeros in between */
+static uint64_t pack_us(const unsigned char *p, unsigned n)
+{
+    uint64_t us = 0; unsigned o = 0;
+    while (o + 32 <= n) {
+        uint32_t len, bps;
+        if (memcmp(p + o, "\0\0\1\xba", 4)) { o += 4; continue; }
+        len = be32(p + o + 6);
+        if (len > n - o - 32) break;
+        if (p[o + 0x0e] == 0x50 && (bps = be32(p + o + 0x14) * p[o + 0x12] * p[o + 0x13] / 8) != 0) us += (uint64_t)len * 1000000u / bps;
+        if (p[o + 0x0e] == 0x44) us += 1024u * 1000000u / (p[o + 0x10] == 4 ? 44100u : 48000u);
+        o += 32 + ((len + 3) & ~3u);
+    }
+    return us;
+}
+/* return the held buffers that are due (all: every one of them).  mu held */
+static void audio_due(int all)
+{
+    uint64_t now = now_us();
+    while (nheld && (all || held[0].due <= now)) {
+        push(ep_get(DEV_DRA300, K_STREAM, held[0].chan, 1), held[0].r);
+        memmove(held, held + 1, --nheld * sizeof held[0]);
+    }
+}
 /* reply: the request's header (block 0xF0, decoder, id) with the payload, on the command channel.  mu held */
 static void dra300_command(const unsigned char *c, unsigned size)
 {
@@ -374,6 +408,7 @@ static void dra300_command(const unsigned char *c, unsigned size)
     id = c[6] | c[7] << 8;
     memset(d, 0, sizeof d);
     if (id == 0xd0) A.bytes = 0;                /* RESET_CONSUMED_BYTES */
+    if (id == 0xa0 || id == 0xa4 || id == 0xa8) A.end_us = 0;   /* start, stop, flush: nothing queued */
     if (id == 0xa7) {                           /* time info, big endian: +0xc decoded, +0x10 elapsed, +0x14 level, +0x1c consumed */
         n = 20;                                 /* ponytail: level always 0 and all consumed; no playout clock until a test needs one */
         for (i = 0; i < 4; i++) m[0x1c + i] = (unsigned char)(A.bytes >> (24 - 8 * i));
@@ -403,7 +438,7 @@ static void *ticker(void *u)                    /* the DSP's time reports: time 
     return 0;
 }
 
-static void *painter(void *u) { (void)u; for (;;) { struct timespec t = { 0, 10000000 }; nanosleep(&t, 0); pthread_mutex_lock(&mu); if (D.hd && D.started) { picture(); clock_block(); } pthread_mutex_unlock(&mu); } return 0; }
+static void *painter(void *u) { (void)u; for (;;) { struct timespec t = { 0, 10000000 }; nanosleep(&t, 0); pthread_mutex_lock(&mu); audio_due(0); if (D.hd && D.started) { picture(); clock_block(); } pthread_mutex_unlock(&mu); } return 0; }
 
 /* ---------------- /dev/pci ----------------
  * The car's players ask the PCI server where the graphics memory is, and nothing else: the Carmine (10cf:202b), base address 2.  Answered
@@ -450,6 +485,7 @@ static int dsp_close(resmgr_context_t *ctp, void *reserved, RESMGR_OCB_T *ocb)
     pthread_mutex_lock(&mu);
     if (e->opens) e->opens--;
     if (e->wait_id) { MsgError(e->wait_id, EINTR); e->wait_id = 0; }
+    if (e->dev == DEV_DRA300 && e->kind == K_STREAM) { nheld = 0; A.end_us = 0; }
     if (e->dev == DEV_DM642 && e->kind == K_STREAM && !e->in && D.started) { say("client gone without Stop"); dsp_stop(); }
     if (e->kind == K_CTRL && !e->opens) { int i; for (i = 1; i <= NMEM; i++) if (mem[i - 1].dev == e->dev) mem_del(i); }
     pthread_mutex_unlock(&mu);
@@ -494,11 +530,24 @@ static int dsp_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb
         unsigned char r[RX]; uint32_t cnt, id[2], off[2], sz[2]; int i, bad = 0;
         if (e->kind != K_STREAM || e->in) { rc = EINVAL; break; }
         memcpy(&cnt, d, 4);
-        if (e->dev == DEV_DRA300) {             /* up to 8 ranges; counted, dropped, returned */
+        if (e->dev == DEV_DRA300) {             /* up to 8 ranges; to the host, returned when the next one is wanted */
+            uint64_t us = 0, now = now_us();
             if (cnt < 1 || cnt > 8) { rc = EINVAL; break; }
-            for (i = 0; i < (int)cnt; i++) { memcpy(&sz[0], d + 32 * i + 36, 4); A.bytes += sz[0]; }
-            memset(r, 0, 16); r[0] = 1; r[8] = 4; memcpy(r + 16, d, 0x210);
-            push(ep_get(DEV_DRA300, K_STREAM, e->chan, 1), r);
+            for (i = 0; i < (int)cnt; i++) {
+                memcpy(&id[0], d + 32 * i + 16, 4); memcpy(&off[0], d + 32 * i + 32, 4); memcpy(&sz[0], d + 32 * i + 36, 4);
+                A.bytes += sz[0];
+                if (id[0] < 1 || id[0] > NMEM || !mem[id[0] - 1].used || off[0] > mem[id[0] - 1].size || sz[0] > mem[id[0] - 1].size - off[0]) continue;
+                us += pack_us(mem[id[0] - 1].p + off[0], sz[0]);
+                pipe_send(hpa, mem[id[0] - 1].p + off[0], sz[0]);      /* no host end: silent */
+            }
+            if (A.end_us < now) A.end_us = now;
+            A.end_us += us;
+            if (nheld == NHELD) audio_due(1);
+            held[nheld].chan = e->chan;
+            held[nheld].due = A.end_us > now + AUDIO_LEAD_US ? A.end_us - AUDIO_LEAD_US : now;
+            memset(held[nheld].r, 0, 16); held[nheld].r[0] = 1; held[nheld].r[8] = 4; memcpy(held[nheld].r + 16, d, 0x210);
+            nheld++;
+            audio_due(0);
             break;
         }
         if (cnt != 2) { say("a buffer of %u ranges is not one we know", (unsigned)cnt); rc = EINVAL; break; }
@@ -519,6 +568,7 @@ static int dsp_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb
         e->wait_id = ctp->rcvid; pthread_mutex_unlock(&mu);
         return _RESMGR_NOREPLY;
     case 0x8008050a:                              /* packets are consumed when they arrive: nothing left to wait for */
+        if (e->dev == DEV_DRA300) audio_due(1);
         if (e->wait_id) { MsgError(e->wait_id, EAGAIN); e->wait_id = 0; }
         break;
     default: say("devctl 0x%x is not one we know", (unsigned)msg->i.dcmd); rc = ENOTTY;
@@ -535,6 +585,8 @@ int main(int argc, char **argv)
     setvbuf(stdout, 0, _IOLBF, 0);
     m = mmap_device_memory(0, HP_SIZE, PROT_READ | PROT_WRITE | PROT_NOCACHE, 0, HP_PHYS);
     if (m != MAP_FAILED && *(volatile uint32_t *)m == 0x50495048) hp = m; else say("no video cic-hostpipe: nothing will decode");
+    m = mmap_device_memory(0, HP_SIZE, PROT_READ | PROT_WRITE | PROT_NOCACHE, 0, HPA_PHYS);
+    if (m != MAP_FAILED && *(volatile uint32_t *)m == 0x50495048) hpa = m; else say("no audio cic-hostpipe: the sound is dropped");
     m = mmap_device_memory(0, 0x1000, PROT_READ | PROT_WRITE | PROT_NOCACHE, 0, QL_PHYS);
     if (m != MAP_FAILED && *(volatile uint32_t *)m == 0x514c4159u) ql = m; else say("no SM501 host overlay window");
     image_load();

@@ -2,6 +2,7 @@
 the decoded phone picture is what the CIC window shows, the naa.conf lines `cic run --enable-apps --aa-conf FILE` applies, and the
 app's logs pulled out at the end of a run.
 
+audiosink.py plays the part of the audio DSP on the host and serves the sound to the Workbench.
 hprelay.py (emulator/aahost) connects the USB phone (QEMU 0036) to the phone's head unit server; vidsink.py decodes what the emulated video DSP was fed into an overlay file that QEMU
 (patch 0025) shows inside the window where the car shows the AA picture."""
 import importlib.util
@@ -43,7 +44,7 @@ class AaHost:
     def __init__(self, out: str, phone_port: int, record: bool = False):
         self.out = out
         self.procs: list[subprocess.Popen] = []
-        self.relay_port, self.video_port = free_ports(2)
+        self.relay_port, self.video_port, self.audio_port, self.pcm_port = free_ports(4)
         self.relay_log = os.path.join(out, 'hprelay.log')
         self.vid = os.path.join(out, 'aa-video.h264')
         self.vlog = os.path.join(out, 'vidsink.log')
@@ -54,6 +55,8 @@ class AaHost:
         self.procs.append(subprocess.Popen([sys.executable, '-I', os.path.join(paths.AA_HOST, 'hprelay.py'), str(self.relay_port), str(phone_port), self.relay_log]))
         self.procs.append(subprocess.Popen([sys.executable, '-I', os.path.join(paths.AA_HOST, 'vidsink.py'), str(self.video_port), self.ovl, self.vlog]
                                            + (['--record', self.vid] if record else [])))
+        self.procs.append(subprocess.Popen([sys.executable, '-I', os.path.join(paths.AA_HOST, 'audiosink.py'), str(self.audio_port), str(self.pcm_port),
+                                            os.path.join(out, 'audiosink.log')]))
         for _ in range(50):
             if os.path.exists(self.ovl):
                 break
@@ -64,6 +67,7 @@ class AaHost:
         # stand-in's pipe (emulator/guest/fakes/dspipc HP_PHYS), in area 1 below the unit's NV windows (QEMU 0034)
         return ['-chardev', 'socket,id=aa,host=127.0.0.1,port=%d,reconnect-ms=100' % self.relay_port, '-device', 'usb-android,chardev=aa,bus=usb-bus.1',
                 '-chardev', 'socket,id=vid,host=127.0.0.1,port=%d,reconnect-ms=100' % self.video_port, '-device', 'cic-hostpipe,chardev=vid,addr=0x04B00000',
+                '-chardev', 'socket,id=aud,host=127.0.0.1,port=%d,reconnect-ms=100' % self.audio_port, '-device', 'cic-hostpipe,chardev=aud,addr=0x04B40000',
                 '-global', 'sysbus-sm501.host-overlay=' + self.ovl]
 
     def disconnect_phone(self):

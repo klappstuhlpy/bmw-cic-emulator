@@ -256,6 +256,7 @@ public partial class MainWindow : Window
                 RestartButton.IsEnabled = StopButton.IsEnabled;
                 FilesButton.IsEnabled = ToolsButton.IsEnabled = _state == "running" && ready;
                 _task = s.TryGetProperty("task", out var t) ? $"   |   {t.GetProperty("name").GetString()}: {t.GetProperty("state").GetString()}" : "";
+                Volume.Connect(s.TryGetProperty("audio", out var audio) ? audio.GetInt32() : 0);
                 if (_restart && _state == "stopped") { _restart = false; OnStart(this, new RoutedEventArgs()); }
                 if (_state == "stopped")
                 {

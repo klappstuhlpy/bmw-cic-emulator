@@ -121,8 +121,12 @@ class Agent:
         s = {'state': 'stopped', 'unit': self.unit, 'hmi_ready': False}
         code = self.proc.poll() if self.proc else None
         try:
-            s['hmi_ready'] = bool(json.loads(self.send('status', 30)).get('hmi_ready'))
+            run = json.loads(self.send('status', 30))
+            s['hmi_ready'] = bool(run.get('hmi_ready'))
             s['state'] = 'running'
+            port = (run.get('aa') or {}).get('audio_port')
+            if port:
+                s['audio'] = port                          # audiosink.py: the unit's sound, for the app
         except (Refused, ValueError) as e:
             if self.proc and code is None:
                 s['state'] = 'starting'

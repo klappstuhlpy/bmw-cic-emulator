@@ -35,7 +35,7 @@ class Session:
                 'boot': {'launched': g.boot_ok, 'boot_s': g.boot_s, 'ready_s': round(g.ready_t - g.t_start, 1) if g.ready_t else None},
                 'snapshot': {'mode': s.mode, 'action': s.action, 'why': s.why, 'saved': s.saved, 'restored': s.restored, 'health': g.snap_health, 'after': g.snap_after},
                 'resets': len(g.resets), 'reboots': g.reboots, 'ready_mark': g.ready_mark,
-                'aa': {'overlay': self.aa.ovl, 'relay_log': self.aa.relay_log, 'vlog': self.aa.vlog} if self.aa else None}
+                'aa': {'overlay': self.aa.ovl, 'relay_log': self.aa.relay_log, 'vlog': self.aa.vlog, 'audio_port': self.aa.pcm_port} if self.aa else None}
 
     def quit(self):
         self.done.set()
