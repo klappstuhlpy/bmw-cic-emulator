@@ -81,6 +81,23 @@ class Agent:
                 'processes': self.sh('pidin -f aN').replace('\r', '').rstrip(),
                 'dumps': [l.strip() for l in debug.splitlines() if l.strip().endswith('.core') or 'PidinRESET' in l]}
 
+    def units(self):
+        """every unit on this computer and whether it has a session"""
+        out = []
+        for name in sorted(os.listdir(paths.UNITS)) if os.path.isdir(paths.UNITS) else []:
+            try:
+                with open(os.path.join(paths.UNITS, name, 'unit.json')) as f:
+                    profile = json.load(f).get('profile') or paths.DEFAULT_PROFILE
+            except (OSError, ValueError):
+                continue
+            try:
+                control.Client.for_unit(name)
+                running = True
+            except SystemExit:
+                running = False
+            out.append({'name': name, 'profile': profile, 'running': running})
+        return {'units': out}
+
     def status(self):
         s = {'state': 'stopped', 'unit': self.unit, 'hmi_ready': False}
         code = self.proc.poll() if self.proc else None
@@ -248,7 +265,7 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None):
     agent.logs_files = dict(logs_files or {})
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
-    gets = {'/status': agent.status, '/screen': agent.screen}
+    gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen}
     posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 

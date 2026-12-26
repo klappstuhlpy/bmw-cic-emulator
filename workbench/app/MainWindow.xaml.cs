@@ -10,7 +10,15 @@ namespace Workbench;
 
 public partial class MainWindow : Window
 {
-    private Agent? _agent;
+    private Agent? _agent;                              // the agent of the unit on show
+    private readonly Dictionary<string, Agent> _agents = [];
+    private readonly Dictionary<string, UnitItem> _units = [];
+    private bool _listing;                              // the unit list is being rebuilt: not the user's choice
+
+    private sealed record UnitItem(string Name, string Profile, bool Running)
+    {
+        public override string ToString() => Running ? "● " + Name : "    " + Name;
+    }
     private string _state = "stopped";
     private string _problem = "";
     private readonly SemaphoreSlim _keys = new(1);      // presses arrive in the order they were made
@@ -34,7 +42,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         foreach (var entry in KeyMap.All) AddButton(entry);
         Loaded += async (_, _) => await Run();
-        Closed += (_, _) => _agent?.Dispose();
+        Closed += (_, _) => { foreach (var a in _agents.Values) a.Dispose(); };
         PreviewKeyDown += async (_, e) =>
         {
             if (Keyboard.FocusedElement is TextBox) return;       // typing in the filter or reading a log
@@ -204,6 +212,7 @@ public partial class MainWindow : Window
     {
         try { _agent = await Agent.Start(); }
         catch (Exception e) { StatusText.Text = e.Message; return; }
+        _agents[_agent.Settings.Unit] = _agent;
         try { _routes = Routes.Load(RoutesFile); ShowRoutes(); }
         catch (Exception e) when (e is IOException or System.Text.Json.JsonException) { _problem = "routes.json: " + e.Message; }
         foreach (var name in _agent.Settings.Tasks?.Keys ?? Enumerable.Empty<string>())
@@ -235,7 +244,10 @@ public partial class MainWindow : Window
         {
             try
             {
-                var s = await _agent.Status();
+                var asked = _agent;
+                await ListUnits();
+                var s = await asked.Status();
+                if (asked != _agent) continue;              // switched meanwhile
                 _state = s.GetProperty("state").GetString()!;
                 var ready = s.GetProperty("hmi_ready").GetBoolean();
                 StartButton.IsEnabled = _state == "stopped";
@@ -260,6 +272,70 @@ public partial class MainWindow : Window
         }
         StartButton.IsEnabled = StopButton.IsEnabled = false;
         StatusText.Text = "the agent ended. Restart the Workbench.\n" + _agent.Errors;
+    }
+
+    private async Task ListUnits()
+    {
+        var units = (await _agent!.Units()).EnumerateArray().Select(u => new UnitItem(u.GetProperty("name").GetString()!,
+            u.GetProperty("profile").GetString()!, u.GetProperty("running").GetBoolean())).ToList();
+        if (units.SequenceEqual(_units.Values) || UnitBox.IsDropDownOpen) return;
+        _units.Clear();
+        foreach (var u in units) _units[u.Name] = u;
+        _listing = true;
+        UnitBox.ItemsSource = units;
+        UnitBox.SelectedItem = units.FirstOrDefault(u => u.Name == _agent.Settings.Unit);
+        _listing = false;
+    }
+
+    /// <summary>The unit's agent, started on first use.  Agents stay for the life of the window.</summary>
+    private async Task<Agent> AgentFor(UnitItem unit)
+    {
+        if (_agents.TryGetValue(unit.Name, out var agent) && agent.Alive) return agent;
+        return _agents[unit.Name] = await Agent.Start(unit.Name, unit.Profile);
+    }
+
+    private async void OnUnit(object sender, SelectionChangedEventArgs e)
+    {
+        if (_listing || UnitBox.SelectedItem is not UnitItem unit || unit.Name == _agent?.Settings.Unit) return;
+        UnitBox.IsEnabled = false;
+        try
+        {
+            var next = await AgentFor(unit);
+            _files?.Close();                                // they belong to the unit that was on show
+            _tools?.Close();
+            (_agent, _state, _restart, _playing, _recording, _problem, _task) = (next, "stopped", false, false, null, "", "");
+            RecordButton.Content = "● Record";
+            PlayButton.IsEnabled = RouteName.IsEnabled = true;
+            Screen.Source = null;
+            _frame = [];
+            _logs.Clear();
+            _logOffsets.Clear();
+            LogSources.Children.Clear();
+            _source = "console";
+            ShowLog();
+            StartButton.IsEnabled = StopButton.IsEnabled = RestartButton.IsEnabled = FilesButton.IsEnabled = ToolsButton.IsEnabled = false;
+            Status($"unit {unit.Name}: …");
+        }
+        catch (Exception ex) { _problem = ex.Message; }
+        finally { UnitBox.IsEnabled = true; OnScreenClick(this, null!); }
+    }
+
+    private async void OnStartAll(object sender, RoutedEventArgs e) => await ForAll(u => !u.Running, a => a.Post("/start"));
+
+    // no forced stop here: a unit that cannot sync is reported and left running
+    private async void OnStopAll(object sender, RoutedEventArgs e) => await ForAll(u => u.Running, a => a.Post("/stop"));
+
+    private async Task ForAll(Func<UnitItem, bool> which, Func<Agent, Task> act)
+    {
+        StartAllButton.IsEnabled = StopAllButton.IsEnabled = false;
+        var failed = new List<string>();
+        await Task.WhenAll(_units.Values.Where(which).ToList().Select(async u =>
+        {
+            try { await act(await AgentFor(u)); }
+            catch (Exception ex) { failed.Add($"{u.Name}: {ex.Message}"); }
+        }));
+        _problem = string.Join("; ", failed);
+        StartAllButton.IsEnabled = StopAllButton.IsEnabled = true;
     }
 
     private void Status(string state) => StatusText.Text = _problem == "" ? state : $"{state}  —  {_problem}";
