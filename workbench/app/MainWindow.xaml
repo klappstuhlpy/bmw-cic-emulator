@@ -21,6 +21,8 @@
                           SelectionChanged="OnUnit" ToolTip="which unit the window shows and drives; ● = running"/>
                 <Button x:Name="StartAllButton" Content="Start all" Click="OnStartAll"/>
                 <Button x:Name="StopAllButton" Content="Stop all" Click="OnStopAll" Margin="3,3,24,3"/>
+                <Button x:Name="UsbButton" Content="USB..." Click="OnUsb" Margin="3,3,24,3"
+                        ToolTip="give a USB device of this PC to the unit, or return it to Windows"/>
                 <Button x:Name="RestartButton" Content="Restart" Click="OnRestart" IsEnabled="False"/>
                 <Button x:Name="StartButton" Content="Start" Click="OnStart" IsEnabled="False"/>
                 <Button x:Name="StopButton" Content="Stop" Click="OnStop" IsEnabled="False"/>

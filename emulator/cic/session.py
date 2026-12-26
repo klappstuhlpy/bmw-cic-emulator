@@ -183,6 +183,11 @@ def run(name: str = 'car', profile: str = paths.DEFAULT_PROFILE, headless: bool 
         if enable_apps:
             aa = aa_feature.AaHost(out, cfg.aa.phone_port)
             spec.qextra += aa.qemu_args()
+        usb = os.environ.get('CIC_USB')                 # vid:pid of a real USB device for the guest (default: none)
+        if usb:
+            vid, pid = (int(x, 16) for x in usb.split(':'))
+            spec.qextra += ['-device', 'usb-host,vendorid=%#06x,productid=%#06x,bus=usb-bus.1' % (vid, pid)]   # the EHCI: high speed
+            spec.snapshot = 'off'                       # a snapshot cannot hold a real device's state
         if shadow:
             spec.shadow = shadow_feature.session(shadow, os.path.join(out, 'shadow.mirror'), apps=enable_apps)
             spec.qextra += spec.shadow.qemu_args()

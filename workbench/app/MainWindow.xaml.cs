@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private long? _lastPress;
     private bool _playing;
     private bool _restart;                              // start again once the unit has stopped
+    private readonly Dictionary<string, string> _usb = [];     // unit -> vid:pid it gets at its next start
     private string _task = "";                          // "name: state" of the last build or push
     private const double Shape = 480.0 / 1280.0;        // height / width of the CIC screen; boot frames of another size get black bars
 
@@ -263,9 +264,10 @@ public partial class MainWindow : Window
                     // the next boot has new logs: forget this one's, keep the build output
                     foreach (var name in _logs.Keys.Where(n => n != "build").ToList()) { _logs[name] = ""; _logOffsets.Remove(name); }
                 }
+                var usb = _usb.TryGetValue(_agent.Settings.Unit, out var id) ? $"   |   USB {id}" : "";
                 var shown = _state switch { "running" => ready ? "ready" : "booting", "hung" => "not answering", _ => _state };
                 var error = s.TryGetProperty("error", out var why) ? "\n" + why.GetString() : "";
-                Status($"unit {_agent.Settings.Unit}: {shown}{_task}{error}");
+                Status($"unit {_agent.Settings.Unit}: {shown}{usb}{_task}{error}");
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { Status("agent does not answer: " + e.Message); }
             await Task.Delay(2000);
@@ -320,7 +322,7 @@ public partial class MainWindow : Window
         finally { UnitBox.IsEnabled = true; OnScreenClick(this, null!); }
     }
 
-    private async void OnStartAll(object sender, RoutedEventArgs e) => await ForAll(u => !u.Running, a => a.Post("/start"));
+    private async void OnStartAll(object sender, RoutedEventArgs e) => await ForAll(u => !u.Running, a => a.Post("/start", StartBody(a)));
 
     // no forced stop here: a unit that cannot sync is reported and left running
     private async void OnStopAll(object sender, RoutedEventArgs e) => await ForAll(u => u.Running, a => a.Post("/stop"));
@@ -378,8 +380,65 @@ public partial class MainWindow : Window
     private async void OnStart(object sender, RoutedEventArgs e)
     {
         StartButton.IsEnabled = false;
-        try { await _agent!.Post("/start"); _problem = ""; _state = "starting"; }
+        try { await _agent!.Post("/start", StartBody(_agent)); _problem = ""; _state = "starting"; }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { _problem = ex.Message; }
+    }
+
+    private object? StartBody(Agent agent) => _usb.TryGetValue(agent.Settings.Unit, out var id) ? new { usb = id } : null;
+
+    /// <summary>A menu of the PC's USB devices, each with what can be done with it.</summary>
+    private async void OnUsb(object sender, RoutedEventArgs e)
+    {
+        if (_agent == null) return;
+        var (unit, distro) = (_agent.Settings.Unit, _agent.Settings.Distro);
+        var menu = new ContextMenu { PlacementTarget = UsbButton };
+        try
+        {
+            foreach (var d in await Usb.List())
+            {
+                var used = _usb.GetValueOrDefault(unit) == d.Id;
+                // "__": a single underscore in a header is an access key
+                var item = new MenuItem { Header = $"{d.BusId}  {d.Id}  {d.Name}{(used ? $"  (for {unit})" : d.Attached ? "  (in WSL)" : "")}".Replace("_", "__") };
+                var give = new MenuItem { Header = $"Give to unit {unit}".Replace("_", "__"), IsEnabled = !used };
+                give.Click += async (_, _) => await UsbAction(() => Give(d, unit, distro));
+                var back = new MenuItem { Header = "Return to Windows", IsEnabled = d.Shared || d.Attached };
+                back.Click += async (_, _) => await UsbAction(async () =>
+                {
+                    await Usb.Return(d);
+                    foreach (var u in _usb.Where(p => p.Value == d.Id).Select(p => p.Key).ToList()) _usb.Remove(u);
+                    _problem = $"{d.Name} is back in Windows";
+                });
+                item.Items.Add(give);
+                item.Items.Add(back);
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+        }
+        catch (Exception ex) { _problem = "usbipd-win: " + ex.Message; Status(""); }
+    }
+
+    private async Task Give(Usb.Device d, string unit, string distro)
+    {
+        if (!d.Attached)
+        {
+            _problem = $"checking {d.Name}…";
+            if (await Usb.Refusal(d) is { } why) { _problem = ""; MessageBox.Show(this, $"{d.Name} stays in Windows: {why}.", "CIC Workbench"); return; }
+            var steps = (d.Shared ? "" : "- share it with usbipd (Windows asks for administrator rights)\n")
+                + $"- write a udev rule for {d.Id} in WSL ({distro}) as root\n- attach it to WSL";
+            if (MessageBox.Show(this, $"Give {d.Name} to unit {unit}? Windows cannot use it until you return it.\n\n{steps}", "CIC Workbench",
+                    MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) { _problem = ""; return; }
+            await Usb.Attach(d, distro);
+        }
+        _usb[unit] = d.Id;
+        _problem = _state == "stopped" ? "" : "restart the unit to use the USB device";
+    }
+
+    private async Task UsbAction(Func<Task> act)
+    {
+        UsbButton.IsEnabled = false;
+        try { await act(); }
+        catch (Exception ex) { _problem = ex.Message; }
+        finally { UsbButton.IsEnabled = true; }
     }
 
     private async void OnStop(object sender, RoutedEventArgs e)

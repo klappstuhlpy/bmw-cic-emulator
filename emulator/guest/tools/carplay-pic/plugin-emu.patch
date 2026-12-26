@@ -1,0 +1,87 @@
+EMULATOR ONLY, never for the car. Apply to a COPY of bmw-cic-mmi (patch -p1) and build that with cpl/tools/build.py.
+With the flag file /mnt/hbdebug/dsp-c64avc in the unit, a live CarPlay session then shows its picture through the fake video DSP.
+Built, not yet run with a phone.
+
+--- a/cpl/src/cic/cicplay.c	2026-12-26 20:52:51.683105980 +0100
++++ b/cpl/src/cic/cicplay.c	2026-12-26 20:52:51.703394826 +0100
+@@ -2106,12 +2106,8 @@
+      * BAR2; without them there is nothing to show the picture with, so this Connect ends here with a
+      * status. */
+     g_rgb_offered = 0;
+-    if (cpr_prepare() != 0) {
+-        LOGE(TAG, "rgb.prepare.failed: no mailbox or BAR2 (above): no picture is possible, Connect refused");
+-        snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_RESULT_NO_DSP_ROUTE);
+-        status(CPL_MSG_NO_DSP_ROUTE);
+-        goto out;
+-    }
++    if (cpr_prepare() != 0)
++        LOGW(TAG, "EMULATOR build: no native route, the fake video DSP shows the picture");
+     g_rgb_offered = 1;
+     cpr_set_stream_on(g_rgb_offered);
+     /* The phone lays out for the 1280x480 panel. */
+--- a/cpl/src/cic/rgb_route.c	2026-12-26 20:52:51.687163748 +0100
++++ b/cpl/src/cic/rgb_route.c	2026-12-26 20:52:51.703394826 +0100
+@@ -933,8 +933,14 @@
+ }
+ 
+ /* ---------------- exported (CPPlugin, HMI thread) ---------------- */
++static int g_emu;      /* EMULATOR build: no mailbox, so no L1 route */
++
+ int cicplay_rgb_start(void)
+ {
++    if (!cpr_ready()) {
++        g_emu = 1;
++        return 0;
++    }
+     if (lock_init() != 0)
+         return -1;
+     if (!cpr_ready() || !cpr_stream_on()) {
+@@ -975,8 +981,12 @@
+     return 0;
+ }
+ 
++int cicplay_video_ready(void);
++
+ int cicplay_rgb_poll(void)
+ {
++    if (!cpr_ready())
++        return !g_emu ? CPL_RGBST_IDLE : cicplay_video_ready() ? CPL_RGBST_SHOWING : CPL_RGBST_WAIT;
+     long long now = now_ms();
+     if (!R.lock_ok)
+         return CPL_RGBST_IDLE;
+@@ -1127,6 +1137,8 @@
+ /* CPL_L1ST_*: OFF unless the route runs (surfaces made, not idle). */
+ int cicplay_l1_state(void)
+ {
++    if (g_emu)
++        return CPL_L1ST_READY;
+     if (!R.lock_ok || !R.have || R.phase == P_IDLE || R.phase == P_FAILED || R.phase == P_STOP)
+         return CPL_L1ST_OFF;
+     return l1_state();
+@@ -1137,6 +1149,8 @@
+ int cicplay_l1_take(void)
+ {
+     int rc;
++    if (g_emu)
++        return 0;
+     if (cicplay_l1_state() == CPL_L1ST_OFF)
+         return -1;
+     rc = l1_take();
+@@ -1194,6 +1208,7 @@
+ 
+ void cicplay_rgb_stop(void)
+ {
++    g_emu = 0;
+     if (!R.lock_ok)
+         return;
+     if (R.phase == P_RUN || R.phase == P_RECONF || R.phase == P_FAILED) {
+--- a/cpl/src/plugin/cpl_hmi.cpp	2026-12-26 20:54:28.962147155 +0100
++++ b/cpl/src/plugin/cpl_hmi.cpp	2026-12-26 20:54:28.978380242 +0100
+@@ -2839,6 +2839,7 @@
+     return dspload_wait();
+ }
+ static int dsp_patch_ensure() {
++    if (file_exists("/mnt/hbdebug/dsp-c64avc")) return 1;   /* EMULATOR: the fake video DSP, nothing to patch */
+     if (!file_exists(CPL_DSPLOAD)) { clog("dspload missing (run the installer)"); return 0; }
+     if (g_dspload_pid) {
+         clog("DSP patch: the dspload started before is waited for");

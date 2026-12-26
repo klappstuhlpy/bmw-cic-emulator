@@ -186,6 +186,9 @@ class Agent:
             return f.read()
 
     def start(self, body):
+        usb = body.get('usb')
+        if usb is not None and not (isinstance(usb, str) and re.fullmatch('[0-9a-f]{4}:[0-9a-f]{4}', usb)):
+            raise Refused(400, 'usb: vid:pid in hex')
         with self.lock:
             if self.status()['state'] != 'stopped':
                 raise Refused(409, 'the unit is already running')
@@ -193,7 +196,8 @@ class Agent:
             with open(os.path.join(paths.VAR, 'workbench-run.log'), 'ab') as log:
                 # own session: the emulator keeps running when the app and this agent close
                 self.proc = subprocess.Popen(self.start_cmd, cwd=self.run_dir, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                             env=dict(os.environ, PYTHONPATH=os.path.join(self.run_dir, 'emulator')), start_new_session=True)
+                                             env=dict(os.environ, PYTHONPATH=os.path.join(self.run_dir, 'emulator'), **({'CIC_USB': usb} if usb else {})),
+                                             start_new_session=True)
 
     def stop(self, body):
         """sync first: an emulator stopped with unwritten guest data truncates files"""

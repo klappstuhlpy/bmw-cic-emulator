@@ -54,6 +54,7 @@
 
 #define IMAGE_FILE "/mnt/EFS_RO/DSP/DM642/dvd_dm642.bin"
 #define TEST_ERROR "/dev/shmem/dsp-decode-error"
+#define HD_FLAG    "/mnt/hbdebug/dsp-c64avc"  /* test aid: behave as with the c64avc image (no dspload, no blob) */
 #define AUDIO_FULL 0x8000
 #define MAX_MBS    1620
 #define RX         0x220
@@ -151,6 +152,15 @@ enum { HP_MAGIC = 0x00, HP_STATUS = 0x08, HP_TX_LEN = 0x10, HP_GEN = 0x20, HP_TX
 enum { QO_CTRL = 0x40, QO_SEQ = 0x5c, QO_KICK = 0x60, QO_COPY = 0x64 };
 static volatile unsigned char *hp, *ql;
 static void output(int on) { if (ql) { QO(QO_CTRL) = on ? QO(QO_CTRL) | 1 : QO(QO_CTRL) & ~1u; if (on) QO(QO_KICK) = 1; } }
+/* No mailbox from the host (CarPlay without its native route) and a picture over 800 wide: nothing on the car would show it, so the
+ * stand-in shows it full screen itself (on the car the display driver programs these; vidsink squeezed the picture into 720 columns).
+ * EMULATOR ONLY.  ponytail: on top of every HMI layer while the stream lives; follow the HMI's layers if a test needs menus over it */
+static void wide_window(unsigned h)
+{
+    if (!ql) return;
+    QO(0x44) = 0; QO(0x48) = 720u | h << 16; QO(0x4c) = 0; QO(0x50) = 1280u | 480u << 16; QO(0x54) = 8;
+    QO(QO_CTRL) = 2;                            /* WEAVE; output() adds the enable bit */
+}
 static int host_send(const unsigned char *b, unsigned n)
 {
     while (n) {
@@ -281,7 +291,8 @@ static void nals(void)                          /* send the complete NAL units w
         D.show[D.sw++ % 256].pts = D.vpts;
         if (!D.frames++) say("first picture %ux%u", D.w, D.h);
         if (D.hd && !D.clock) { text("StartRefClk: avSync:Clk Start Video only"); D.clock = 1; D.clk_us = now_us(); }
-        if (!D.showing && !D.hd) { D.showing = 1; output(1); }
+        if (!D.showing && !D.mbx && D.w > 800) wide_window(D.h);
+        if (!D.showing && (!D.hd || (!D.mbx && D.w > 800))) { D.showing = 1; output(1); }
         if (D.hd && D.mbx) D.mbx[0x70 / 4] = D.frames;
     }
 }
@@ -292,6 +303,7 @@ static void video(const unsigned char *b, unsigned n)
         char s[80];
         if (n < 92) { fail("short video format block"); return; }
         D.w = b[0x1c] | b[0x1d] << 8; D.h = b[0x1e] | b[0x1f] << 8; D.vhdr = 2;
+        if (!access(HD_FLAG, F_OK)) { D.hd = 1; D.max_w = 1280; }
         if (!D.w || !D.h || (int)D.w > D.max_w || (!D.hd && ((D.w + 15) / 16) * ((D.h + 15) / 16) > MAX_MBS)) {
             snprintf(s, sizeof s, "Unsupported picture size %ux%u (image allows %d wide)", D.w, D.h, D.max_w); fail(s);
         }

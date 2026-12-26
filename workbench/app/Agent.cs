@@ -17,7 +17,8 @@ public sealed class Agent : IDisposable
     private readonly StringBuilder _errors = new();
 
     public Settings Settings { get; }
-    public bool Alive => !_process.HasExited;
+    public bool Alive => !_disposed && !_process.HasExited;     // the window's loops still ask after Dispose
+    private bool _disposed;
     public string Errors { get { lock (_errors) return _errors.ToString().Trim(); } }
 
     private Agent(Process process, Settings settings)
@@ -112,6 +113,8 @@ public sealed class Agent : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         try { _process.StandardInput.Close(); _process.WaitForExit(3000); }
         catch (Exception e) when (e is InvalidOperationException or IOException) { }
         _http.Dispose();

@@ -3,7 +3,7 @@
 What the app does and how to use it: [the front page](../.github/README.md).
 
 - `agent/`: Python (standard library), runs in WSL. `cic_agent.py` serves the emulator as HTTP; `files.py` holds the file rules.
-- `app/`: WPF, .NET 9. `KeyMap.cs` is the one table of keys, buttons and captions.
+- `app/`: WPF, .NET 9. `Usb.cs` gives a USB device to the unit (USB... button; needs usbipd-win). `KeyMap.cs` is the one table of keys, buttons and captions.
 - `tests/`: agent tests against upstream's real control server, so a protocol change upstream fails here.
 
 Run the tests (in WSL) and the app's self-test (on Windows):
