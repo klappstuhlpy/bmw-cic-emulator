@@ -21,11 +21,14 @@ Built, not yet run with a phone.
      /* The phone lays out for the 1280x480 panel. */
 --- a/cpl/src/cic/rgb_route.c	2026-12-26 20:52:51.687163748 +0100
 +++ b/cpl/src/cic/rgb_route.c	2026-12-26 20:52:51.703394826 +0100
-@@ -933,8 +933,14 @@
+@@ -933,8 +933,17 @@
  }
  
  /* ---------------- exported (CPPlugin, HMI thread) ---------------- */
 +static int g_emu;      /* EMULATOR build: no mailbox, so no L1 route */
++#include <fcntl.h>
++#include <unistd.h>
++#define EMU_HIDDEN "/dev/shmem/emu-carplay-hidden"   /* there while the HMI has the screen: read by fake-dspipc */
 +
  int cicplay_rgb_start(void)
  {
@@ -36,7 +39,7 @@ Built, not yet run with a phone.
      if (lock_init() != 0)
          return -1;
      if (!cpr_ready() || !cpr_stream_on()) {
-@@ -975,8 +981,12 @@
+@@ -975,8 +984,12 @@
      return 0;
  }
  
@@ -49,7 +52,7 @@ Built, not yet run with a phone.
      long long now = now_ms();
      if (!R.lock_ok)
          return CPL_RGBST_IDLE;
-@@ -1127,6 +1137,8 @@
+@@ -1127,6 +1140,8 @@
  /* CPL_L1ST_*: OFF unless the route runs (surfaces made, not idle). */
  int cicplay_l1_state(void)
  {
@@ -58,16 +61,26 @@ Built, not yet run with a phone.
      if (!R.lock_ok || !R.have || R.phase == P_IDLE || R.phase == P_FAILED || R.phase == P_STOP)
          return CPL_L1ST_OFF;
      return l1_state();
-@@ -1137,6 +1149,8 @@
+@@ -1137,6 +1152,10 @@
  int cicplay_l1_take(void)
  {
      int rc;
-+    if (g_emu)
++    if (g_emu) {
++        unlink(EMU_HIDDEN);
 +        return 0;
++    }
      if (cicplay_l1_state() == CPL_L1ST_OFF)
          return -1;
      rc = l1_take();
-@@ -1194,6 +1208,7 @@
+@@ -1161,6 +1180,7 @@
+ /* Every way out of the screen: re-asserts off, L1 off, the capture bound back. Idempotent, any time. */
+ void cicplay_l1_release(const char *why)
+ {
++    close(open(EMU_HIDDEN, O_WRONLY | O_CREAT, 0666));
+     l1_handback(why && why[0] ? why : "plugin");
+ }
+ 
+@@ -1194,6 +1214,7 @@
  
  void cicplay_rgb_stop(void)
  {

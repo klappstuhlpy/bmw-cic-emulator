@@ -56,6 +56,7 @@
 #define IMAGE_FILE "/mnt/EFS_RO/DSP/DM642/dvd_dm642.bin"
 #define TEST_ERROR "/dev/shmem/dsp-decode-error"
 #define HD_FLAG    "/mnt/hbdebug/dsp-c64avc"  /* test aid: behave as with the c64avc image (no dspload, no blob) */
+#define HIDE_FLAG  "/dev/shmem/emu-carplay-hidden"
 #define AUDIO_FULL 0x8000
 #define MAX_MBS    1620
 #define RX         0x220
@@ -157,11 +158,13 @@ static volatile unsigned char *hp, *ql, *hpa;   /* hpa: the audio DSP's pipe to 
 static void output(int on) { if (ql) { QO(QO_CTRL) = on ? QO(QO_CTRL) | 1 : QO(QO_CTRL) & ~1u; if (on) QO(QO_KICK) = 1; } }
 /* No mailbox from the host (CarPlay without its native route) and a picture over 800 wide: nothing on the car would show it, so the
  * stand-in shows it full screen itself, 1:1 (on the car the display driver programs these).
- * EMULATOR ONLY.  ponytail: on top of every HMI layer while the stream lives; follow the HMI's layers if a test needs menus over it */
+ * EMULATOR ONLY.  While HIDE_FLAG exists the plugin (plugin-emu.patch) has given the screen back to the HMI (on the car: L1 off): no picture.
+ * ponytail: on top of every HMI layer while shown; follow the HMI's layers if a test needs menus over it */
+static uint32_t wide_size(void) { return access(HIDE_FLAG, F_OK) ? 1280u | 480u << 16 : 0; }     /* size 0: QEMU shows nothing, keeps the picture */
 static void wide_window(unsigned w, unsigned h)
 {
     if (!ql) return;
-    QO(0x44) = 0; QO(0x48) = (w + 2u) | h << 16; QO(0x4c) = 0; QO(0x50) = 1280u | 480u << 16; QO(0x54) = 8;
+    QO(0x44) = 0; QO(0x48) = (w + 2u) | h << 16; QO(0x4c) = 0; QO(0x50) = wide_size(); QO(0x54) = 8;
     QO(QO_CTRL) = 2 | 0x10;                     /* WEAVE, wide (QEMU 0039); output() adds the enable bit */
 }
 static int pipe_send(volatile unsigned char *h, const unsigned char *b, unsigned n)
@@ -432,7 +435,7 @@ static void *ticker(void *u)                    /* the DSP's time reports: time 
             b[1] = shown(el);
             if (b[1]) message(0xe7, 1, b, 8);
         }
-        if (D.showing && ql) QO(QO_KICK) = 1;
+        if (D.showing && ql) { QO(QO_KICK) = 1; if (QO(QO_CTRL) & 0x10) QO(0x50) = wide_size(); }
         if (D.clock && !unlink(TEST_ERROR)) { say("test: decode error reported"); text("Video Decode Error=0x1: emulator test"); }
         pthread_mutex_unlock(&mu);
     }
