@@ -79,9 +79,17 @@ image first (`cic qemu build`, `cic image build --enable-apps`). Then:
 3. With a phone: apply `plugin-emu.patch` (same folder) to a **copy** of the plugin (`patch -p1`), build it, put
    `libcicplay.so` and `cicaalive` on the unit and `touch /mnt/hbdebug/dsp-c64avc`. **Emulator only: never on a car.**
 
-The host needs `ffmpeg` (or `CIC_FFMPEG=<path>`).
+The patched plugin also hides the picture while it has given the screen back to the HMI (the CarPlay exit icon, the radio).
 
-Known gaps: the iDrive knob does not reach CarPlay, and the picture stays on screen after the phone disconnects.
+**CarPlay's sound.** The fake audio DSP passes CarPlay's media audio to the host, and CIC Workbench plays it on the PC's
+default output, with a fader, mute and level meter right of the screen. Calls, Siri, navigation prompts and the car's own
+sources (radio, CD, gongs) are silent.
+
+The host needs `ffmpeg` (or `CIC_FFMPEG=<path>`) for the picture and for AAC sound. The Workbench's own Restart button does
+not set `CIC_FFMPEG`.
+
+Known gaps: the picture stays on screen after the phone disconnects, and with auto-open on, a plugin without
+[wdijahah/bmw-cic-mmi#166](https://github.com/wdijahah/bmw-cic-mmi/pull/166) can lose the iDrive knob to the hidden CIC menu.
 
 ## Documents
 
