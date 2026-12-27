@@ -21,8 +21,8 @@ public sealed class VolumeStrip : DockPanel
 
     public VolumeStrip()
     {
-        Width = 112;
-        var mute = new ToggleButton { Content = "Mute", Focusable = false, Margin = new Thickness(18, 4, 18, 0), Padding = new Thickness(0, 4, 0, 4) };
+        Width = 90;
+        var mute = new ToggleButton { Content = "Mute", Focusable = false, Margin = new Thickness(12, 4, 12, 0), Padding = new Thickness(0, 4, 0, 4) };
         mute.Click += (_, _) => _meter.Muted = mute.IsChecked == true;
         var values = new UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 0) };
         var gain = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, Foreground = new SolidColorBrush(Color.FromRgb(0x4A, 0xA8, 0xFF)) };
@@ -168,17 +168,17 @@ public sealed class VolumeStrip : DockPanel
                 var t = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 10, Text, dpi);
                 g.DrawText(t, new Point(rightAligned ? x - t.Width : x, y - t.Height / 2));
             }
-            Label("dB", 26, 8, true);
+            Label("dB", 22, 8, true);
             for (var i = 0; i <= Marks.Length; i++)
             {
                 var y = Top + height * i / Marks.Length;
-                Label(i < Marks.Length ? Marks[i].ToString(CultureInfo.InvariantCulture) : "-∞", 26, y, true);
-                g.DrawRectangle(Text, null, new Rect(29, y, 4, 1));
+                Label(i < Marks.Length ? Marks[i].ToString(CultureInfo.InvariantCulture) : "-∞", 22, y, true);
+                g.DrawRectangle(Text, null, new Rect(24, y, 3, 1));
             }
-            g.DrawRectangle(Well, null, new Rect(39, Top, 3, height));
-            var handle = new Rect(34, Top + height * _position - 11, 13, 22);
+            g.DrawRectangle(Well, null, new Rect(33, Top, 3, height));
+            var handle = new Rect(28, Top + height * _position - 11, 13, 22);
             g.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x55)), new Pen(Brushes.White, 1.5), handle, 3, 3);
-            g.DrawRectangle(Brushes.White, null, new Rect(36, handle.Y + 10.5, 9, 1.5));
+            g.DrawRectangle(Brushes.White, null, new Rect(30, handle.Y + 10.5, 9, 1.5));
 
             var colours = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, Top), EndPoint = new Point(0, Top + height) };
             colours.GradientStops.Add(new GradientStop(Color.FromRgb(0xF5, 0x8A, 0x23), 0));
@@ -188,17 +188,17 @@ public sealed class VolumeStrip : DockPanel
             double Y(double db) => Top + height * db / Floor;
             for (var i = 0; i < 2; i++)
             {
-                var x = 53 + i * 12;
-                g.DrawRectangle(Well, null, new Rect(x, Top, 11, height));
-                g.DrawRectangle(colours, null, new Rect(x, Y(_level[i]), 11, Top + height - Y(_level[i])));
-                if (_hold[i] > Floor) g.DrawRectangle(colours, null, new Rect(x, Y(_hold[i]), 11, 2));
+                var x = 45 + i * 10;
+                g.DrawRectangle(Well, null, new Rect(x, Top, 9, height));
+                g.DrawRectangle(colours, null, new Rect(x, Y(_level[i]), 9, Top + height - Y(_level[i])));
+                if (_hold[i] > Floor) g.DrawRectangle(colours, null, new Rect(x, Y(_hold[i]), 9, 2));
             }
             for (var db = 0; db >= -54; db -= 6)
             {
-                g.DrawRectangle(Text, null, new Rect(79, Y(db), 3, 1));
-                Label(db.ToString(CultureInfo.InvariantCulture), 86, Y(db), false);
+                g.DrawRectangle(Text, null, new Rect(66, Y(db), 3, 1));
+                Label(db.ToString(CultureInfo.InvariantCulture), 71, Y(db), false);
             }
-            Label("dB", 86, Top + height, false);
+            Label("dB", 71, Top + height, false);
         }
     }
 }

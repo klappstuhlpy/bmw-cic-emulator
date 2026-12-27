@@ -12,9 +12,10 @@
         </Style>
     </Window.Resources>
     <DockPanel Margin="10">
-        <local:VolumeStrip x:Name="Volume" DockPanel.Dock="Right" Margin="10,0,0,0"/>
         <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <!-- status on its own line: squeezed beside the buttons it wraps letter by letter and stretches them -->
+            <TextBlock x:Name="StatusText" DockPanel.Dock="Top" TextWrapping="Wrap" Text="starting the agent in WSL…"/>
+            <WrapPanel HorizontalAlignment="Right">
                 <StackPanel x:Name="TaskButtons" Orientation="Horizontal" Margin="0,0,8,0"/>
                 <Button x:Name="FilesButton" Content="Files…" Click="OnFiles" IsEnabled="False"/>
                 <Button x:Name="ToolsButton" Content="Shell, health…" Click="OnTools" IsEnabled="False" Margin="3,3,24,3"/>
@@ -27,8 +28,7 @@
                 <Button x:Name="RestartButton" Content="Restart" Click="OnRestart" IsEnabled="False"/>
                 <Button x:Name="StartButton" Content="Start" Click="OnStart" IsEnabled="False"/>
                 <Button x:Name="StopButton" Content="Stop" Click="OnStop" IsEnabled="False"/>
-            </StackPanel>
-            <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" Text="starting the agent in WSL…"/>
+            </WrapPanel>
         </DockPanel>
         <Expander x:Name="LogPanel" DockPanel.Dock="Bottom" Header="Logs" Foreground="#E8E8E8" Focusable="False" Margin="0,8,0,0">
             <DockPanel Height="240">
@@ -57,6 +57,8 @@
                 </StackPanel>
             </GroupBox>
         </WrapPanel>
+        <!-- docked after the rows below, so it is exactly as high as the screen -->
+        <local:VolumeStrip x:Name="Volume" DockPanel.Dock="Right" Margin="10,0,0,0"/>
         <!-- the window is sized to the booted screen's shape (FitScreen); black fills beside a boot frame of another size -->
         <Border x:Name="ScreenHost" Background="Black" SizeChanged="OnScreenResized" MouseDown="OnScreenClick">
             <Image x:Name="Screen" Stretch="Uniform"/>
