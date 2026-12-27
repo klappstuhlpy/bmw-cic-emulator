@@ -76,6 +76,7 @@ typedef struct ep {
     int kind, chan, in, opens;
     int dev;                                    /* DEV_DM642 or DEV_DRA300 */
     int wait_id;                                /* rcvid of a blocked 0xc2200506, 0 = none */
+    int owner;                                  /* pid of the last open */
     unsigned qr, qw; unsigned char (*q)[RX];
     struct ep *next;
 } ep;
@@ -474,8 +475,16 @@ static int dsp_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *h, v
     else if (sscanf(p, "stream_%8X%c%c", &ch, &dir, &tail) == 2 && (dir == 'i' || dir == 'o')) e = ep_get(dev, K_STREAM, ch, dir == 'i');
     else { pthread_mutex_unlock(&mu); return ENOENT; }
     if (!e) rc = ENOMEM;
-    else if ((e->kind == K_CMD || e->kind == K_STREAM) && e->opens) rc = EBUSY;          /* one client per channel */
-    else if ((rc = iofunc_open_default(ctp, msg, &e->attr, extra)) == EOK) { e->opens++; e->qr = e->qw = 0; }
+    else if (dev == DEV_DM642 && (e->kind == K_CMD || e->kind == K_STREAM) && e->opens) rc = EBUSY;   /* one client per channel */
+    else if ((rc = iofunc_open_default(ctp, msg, &e->attr, extra)) == EOK) {
+        /* ponytail: the audio channels are not exclusive here: a player's reopen right after its close found them still held and
+         * CarPlay stayed silent.  Who holds them is logged; whether the car's driver refuses then is unknown. */
+        if (dev == DEV_DRA300 && e->opens && (e->kind == K_CMD || e->kind == K_STREAM)) {
+            say("audio: channel %x still held by pid %d, taken over by pid %d", e->chan, e->owner, (int)ctp->info.pid);
+            if (e->wait_id) { MsgError(e->wait_id, EINTR); e->wait_id = 0; }
+        }
+        e->owner = ctp->info.pid; e->opens++; e->qr = e->qw = 0;
+    }
     pthread_mutex_unlock(&mu);
     return rc;
 }
