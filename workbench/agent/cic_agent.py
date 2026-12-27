@@ -210,7 +210,7 @@ class Agent:
 
     def start(self, body):
         usb = body.get('usb')
-        if usb is not None and not (isinstance(usb, str) and re.fullmatch('[0-9a-f]{4}:[0-9a-f]{4}', usb)):
+        if usb is not None and not (isinstance(usb, str) and re.fullmatch('[0-9a-f]{4}:[0-9a-f]{4}(,[0-9a-f]{4}:[0-9a-f]{4}){0,5}', usb)):
             raise Refused(400, 'usb: vid:pid in hex')
         if os.path.realpath(paths.VAR) != os.path.realpath(self.home):
             raise Refused(409, 'this unit belongs to another folder (%s): start it from there' % paths.VAR)
@@ -223,6 +223,14 @@ class Agent:
                 self.proc = subprocess.Popen(self.start_cmd, cwd=self.run_dir, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                              env=dict(os.environ, PYTHONPATH=os.path.join(self.run_dir, 'emulator'), **({'CIC_USB': usb} if usb else {})),
                                              start_new_session=True)
+
+    def usb(self, body):
+        action, ident = body.get('action'), body.get('id')
+        if action not in ('add', 'del') or not (isinstance(ident, str) and re.fullmatch('[0-9a-f]{4}:[0-9a-f]{4}', ident)):
+            raise Refused(400, 'usb: action add or del, id vid:pid in hex')
+        r = self.send('usb %s %s' % (action, ident), 30)
+        if r.startswith('ERR'):
+            raise Refused(409, r[4:])
 
     def stop(self, body):
         """sync first: an emulator stopped with unwritten guest data truncates files"""
@@ -295,7 +303,7 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None, ho
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
     gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
+    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/usb': agent.usb, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):

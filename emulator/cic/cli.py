@@ -165,6 +165,12 @@ def status(ctx: typer.Context):
     console.say(json.dumps(control.Client.for_unit(ctx.obj).status(), indent=1))
 
 
+@ctl_app.command('usb')
+def ctl_usb(ctx: typer.Context, action: Annotated[str, typer.Argument(help='add or del')], ident: Annotated[str, typer.Argument(help='vid:pid in hex')]):
+    """Plug a real USB device into the running unit, or pull it."""
+    _ctl(ctx, 'usb %s %s' % (action, ident))
+
+
 @ctl_app.command()
 def quit(ctx: typer.Context):
     """End the emulator."""

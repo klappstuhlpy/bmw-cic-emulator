@@ -12,6 +12,7 @@ from . import console, control, unit as units
 from .config import cfg
 from .features import aa as aa_feature, apps as apps_feature, shadow as shadow_feature
 from .guest import Guest, Spec
+from .qemu import usb_args
 from .keys import QemuKeySource
 from .qemu import free_ports
 
@@ -183,10 +184,10 @@ def run(name: str = 'car', profile: str = paths.DEFAULT_PROFILE, headless: bool 
         if enable_apps:
             aa = aa_feature.AaHost(out, cfg.aa.phone_port)
             spec.qextra += aa.qemu_args()
-        usb = os.environ.get('CIC_USB')                 # vid:pid of a real USB device for the guest (default: none)
-        if usb:
-            vid, pid = (int(x, 16) for x in usb.split(':'))
-            spec.qextra += ['-device', 'usb-host,vendorid=%#06x,productid=%#06x,bus=usb-bus.1' % (vid, pid)]   # the EHCI: high speed
+        usb = os.environ.get('CIC_USB')                 # "vid:pid[,vid:pid...]" of real USB devices for the guest (default: none)
+        for ident in usb.split(',') if usb else []:
+            d = usb_args(ident)
+            spec.qextra += ['-device', ','.join([d.pop('driver')] + ['%s=%s' % x for x in d.items()])]
             spec.snapshot = 'off'                       # a snapshot cannot hold a real device's state
         if shadow:
             spec.shadow = shadow_feature.session(shadow, os.path.join(out, 'shadow.mirror'), apps=enable_apps)

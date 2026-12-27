@@ -1,6 +1,7 @@
 """One QEMU process: command line, console capture, key serial channel, QMP, screendumps.  Stdlib only."""
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -53,6 +54,14 @@ def free_ports(n: int) -> list[int]:
     finally:
         for s in socks:
             s.close()
+
+
+def usb_args(ident: str) -> dict:
+    """the QEMU usb-host device of a real device "vid:pid" (hex), on the guest's EHCI (high speed)"""
+    if not re.fullmatch('[0-9a-f]{4}:[0-9a-f]{4}', ident):
+        raise ValueError('usb: vid:pid in hex')
+    vid, pid = ident.split(':')
+    return {'driver': 'usb-host', 'id': 'cicusb-%s-%s' % (vid, pid), 'bus': 'usb-bus.1', 'vendorid': int(vid, 16), 'productid': int(pid, 16)}
 
 
 class Qemu:
@@ -150,6 +159,17 @@ class Qemu:
 
     def send_key(self, ev: int, down: bool):
         self.write_key_bytes(frame(ev, down))
+
+    def usb_device(self, action: str, ident: str) -> str:
+        """plug a real USB device (vid:pid) into the running guest, or pull it"""
+        dev = usb_args(ident)
+        if action == 'add':
+            r = self.qmp([{'execute': 'device_add', 'arguments': dev}])[0]
+        elif action == 'del':
+            r = self.qmp([{'execute': 'device_del', 'arguments': {'id': dev['id']}}])[0]
+        else:
+            return 'ERR usb add|del vid:pid'
+        return 'ERR ' + r['error']['desc'] if 'error' in r else 'ok'
 
     def qmp(self, cmds: list[dict], timeout: float = 30) -> list[dict]:
         c = socket.socket(socket.AF_UNIX)

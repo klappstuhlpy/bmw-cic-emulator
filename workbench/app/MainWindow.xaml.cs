@@ -34,7 +34,7 @@ public partial class MainWindow : Window
     private long? _lastPress;
     private bool _playing;
     private bool _restart;                              // start again once the unit has stopped
-    private readonly Dictionary<string, string> _usb = [];     // unit -> vid:pid it gets at its next start
+    private readonly Dictionary<string, HashSet<string>> _usb = [];     // unit -> vid:pid of the devices it has
     private string _task = "";                          // "name: state" of the last build or push
     private const double Shape = 480.0 / 1280.0;        // height / width of the CIC screen; boot frames of another size get black bars
 
@@ -265,7 +265,7 @@ public partial class MainWindow : Window
                     // the next boot has new logs: forget this one's, keep the build output
                     foreach (var name in _logs.Keys.Where(n => n != "build").ToList()) { _logs[name] = ""; _logOffsets.Remove(name); }
                 }
-                var usb = _usb.TryGetValue(_agent.Settings.Unit, out var id) ? $"   |   USB {id}" : "";
+                var usb = _usb.TryGetValue(_agent.Settings.Unit, out var ids) && ids.Count > 0 ? $"   |   USB {string.Join(" ", ids)}" : "";
                 var shown = _state switch { "running" => ready ? "ready" : "booting", "hung" => "not answering", _ => _state };
                 var error = s.TryGetProperty("error", out var why) ? "\n" + why.GetString() : "";
                 Status($"unit {_agent.Settings.Unit}: {shown}{usb}{_task}{error}");
@@ -386,7 +386,7 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { _problem = ex.Message; }
     }
 
-    private object? StartBody(Agent agent) => _usb.TryGetValue(agent.Settings.Unit, out var id) ? new { usb = id } : null;
+    private object? StartBody(Agent agent) => _usb.TryGetValue(agent.Settings.Unit, out var ids) && ids.Count > 0 ? new { usb = string.Join(",", ids) } : null;
 
     /// <summary>A menu of the PC's USB devices, each with what can be done with it.</summary>
     private async void OnUsb(object sender, RoutedEventArgs e)
@@ -398,7 +398,7 @@ public partial class MainWindow : Window
         {
             foreach (var d in await Usb.List())
             {
-                var used = _usb.GetValueOrDefault(unit) == d.Id;
+                var used = _usb.GetValueOrDefault(unit)?.Contains(d.Id) == true;
                 // "__": a single underscore in a header is an access key
                 var item = new MenuItem { Header = $"{d.BusId}  {d.Id}  {d.Name}{(used ? $"  (for {unit})" : d.Attached ? "  (in WSL)" : "")}".Replace("_", "__") };
                 var give = new MenuItem { Header = $"Give to unit {unit}".Replace("_", "__"), IsEnabled = !used };
@@ -406,8 +406,9 @@ public partial class MainWindow : Window
                 var back = new MenuItem { Header = "Return to Windows", IsEnabled = d.Shared || d.Attached };
                 back.Click += async (_, _) => await UsbAction(async () =>
                 {
+                    foreach (var (u, ids) in _usb)
+                        if (ids.Remove(d.Id) && u == _agent!.Settings.Unit && _state != "stopped") await _agent.Post("/usb", new { action = "del", id = d.Id });
                     await Usb.Return(d);
-                    foreach (var u in _usb.Where(p => p.Value == d.Id).Select(p => p.Key).ToList()) _usb.Remove(u);
                     _problem = $"{d.Name} is back in Windows";
                 });
                 item.Items.Add(give);
@@ -424,15 +425,18 @@ public partial class MainWindow : Window
         if (!d.Attached)
         {
             _problem = $"checking {d.Name}…";
-            if (await Usb.Refusal(d) is { } why) { _problem = ""; MessageBox.Show(this, $"{d.Name} stays in Windows: {why}.", "CIC Workbench"); return; }
+            var (why, storage) = await Usb.Check(d);
+            if (why != null) { _problem = ""; MessageBox.Show(this, $"{d.Name} stays in Windows: {why}.", "CIC Workbench"); return; }
             var steps = (d.Shared ? "" : "- share it with usbipd (Windows asks for administrator rights)\n")
                 + $"- write a udev rule for {d.Id} in WSL ({distro}) as root\n- attach it to WSL";
-            if (MessageBox.Show(this, $"Give {d.Name} to unit {unit}? Windows cannot use it until you return it.\n\n{steps}", "CIC Workbench",
+            if (MessageBox.Show(this, $"Give {d.Name} to unit {unit}? Windows cannot use it until you return it.\n\n{(storage ? Usb.StorageWarning + "\n\n" : "")}{steps}", "CIC Workbench",
                     MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) { _problem = ""; return; }
             await Usb.Attach(d, distro);
         }
-        _usb[unit] = d.Id;
-        _problem = _state == "stopped" ? "" : "restart the unit to use the USB device";
+        if (!_usb.TryGetValue(unit, out var mine)) _usb[unit] = mine = [];
+        if (_state != "stopped") await _agent!.Post("/usb", new { action = "add", id = d.Id });     // plugged in like into the car
+        mine.Add(d.Id);
+        _problem = "";
     }
 
     private async Task UsbAction(Func<Task> act)

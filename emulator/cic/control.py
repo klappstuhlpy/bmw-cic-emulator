@@ -6,6 +6,7 @@ Server (inside `cic run`): a unix socket, one command per line, reply lines ende
   button NAME [SECS]    a button that reaches the HMI over MOST: voice, phone (steering wheel), fav1..fav8 (favourites; 3 s stores)
   shot [NAME]           screenshot, replies the .png path (the .ppm lies beside it)
   wait-quiet [SECS]     until the screen stops changing, replies the .png path
+  usb add|del VID:PID   plug a real USB device of the host (in WSL/Linux) into the guest, or pull it
   sh CMD                guest shell command on the serial console, replies its output;  sh-nowait CMD  types it without waiting
   logs console|mtp|aa|apps [N]  last N lines            console-size / console-from OFFSET     the console history by byte offset
   wait-line SECS FROM PATTERN    wait for a console line containing PATTERN (searching from byte offset FROM)
@@ -109,6 +110,8 @@ class Server:
             # no reference picture: the screen may have finished changing before this command came, then no change would ever follow
             p = screen.settle(g.shot, 'ctl-quiet', None, quiet=float(arg or 4), cap=120)
             return p[:-4] + '.png' if p else 'ERR'
+        if cmd == 'usb':
+            return g.usb_device(*arg.split())
         if cmd == 'sh':
             with self.lock:
                 return g.gsh(arg, 300)
@@ -230,7 +233,9 @@ def locate(name: str) -> str:
     """control socket of the newest running session called `name`"""
     cands = sorted(glob.glob(os.path.join(paths.CTL, glob.escape(name) + '-*.sock')), key=os.path.getmtime, reverse=True)
     for p in cands:
-        m = re.search(r'-(\d+)\.sock$', p)
+        m = re.fullmatch(re.escape(name) + r'-(\d+)\.sock', os.path.basename(p))
+        if not m:
+            continue   # another session whose name starts with ours, e.g. 'f25-ecx' for 'f25'
         try:
             os.kill(int(m.group(1)), 0)
         except (OSError, AttributeError):

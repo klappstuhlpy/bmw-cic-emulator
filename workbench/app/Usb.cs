@@ -35,6 +35,12 @@ public static partial class Usb
         return devices;
     }
 
+    public const string StorageWarning = "This is a storage device. Close its files first. Windows loses the drive until you return it, and the emulated CIC can write to it.";
+
+    /// <summary>Whether the device is (also) a drive: allowed, but the user is warned.</summary>
+    public static bool IsStorage(IEnumerable<string> lines) =>
+        lines.Select(l => l.Trim()).Any(l => l is "DiskDrive" or "CDROM" || UsbClass().Matches(l).Any(m => m.Groups[1].Value == "08"));
+
     /// <summary>Why a device must stay in Windows, or null.  Lines: the PnP class and compatible ids of the device and everything below it.</summary>
     public static string? Refusal(IEnumerable<string> lines)
     {
@@ -42,12 +48,11 @@ public static partial class Usb
         foreach (var line in lines.Select(l => l.Trim()))
         {
             if (line is "Keyboard" or "Mouse" or "HIDClass") return "it is (also) a keyboard, mouse or other input device";
-            if (line is "DiskDrive" or "CDROM") return "it is (also) a storage device";
+            if (line is "DiskDrive" or "CDROM") known = true;
             foreach (Match m in UsbClass().Matches(line))
                 switch (m.Groups[1].Value.ToLowerInvariant())
                 {
                     case "03": return "it is (also) a keyboard, mouse or other input device";
-                    case "08": return "it is (also) a storage device";
                     case "09": return "it is a hub";
                     case "00": break;
                     default: known = true; break;
@@ -71,7 +76,7 @@ public static partial class Usb
 
     public static async Task<List<Device>> List() => Parse(await Output(Exe, ["state"]));
 
-    public static async Task<string?> Refusal(Device d)
+    public static async Task<(string? Refusal, bool Storage)> Check(Device d)
     {
         const string script = """
             $todo = @($env:CIC_DEVICE)
@@ -85,7 +90,7 @@ public static partial class Usb
             """;
         var powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         var lines = await Output(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], new() { ["CIC_DEVICE"] = d.InstanceId });
-        return Refusal(lines.Split('\n'));
+        return (Refusal(lines.Split('\n')), IsStorage(lines.Split('\n')));
     }
 
     /// <summary>bind and unbind need an administrator: Windows asks (UAC).</summary>
@@ -163,7 +168,7 @@ public static partial class Usb
             && Refusal(["USB", @"USB\DevClass_00&SubClass_00", @"USB\COMPOSITE", "Bluetooth", @"USB\Class_e0&SubClass_01"]) == null
             && Refusal(["USB", @"USB\COMPOSITE", "USBDevice", @"USB\Class_ff", "HIDClass"]) != null
             && Refusal([@"USB\Class_e0", @"USB\Class_03&SubClass_01"]) != null
-            && Refusal([@"USB\Class_08&SubClass_06"]) != null
+            && Refusal([@"USB\Class_08&SubClass_06"]) == null && IsStorage([@"USB\Class_08&SubClass_06"]) && !IsStorage(["USB", @"USB\Class_ff"])
             && Refusal([@"USB\DevClass_09&SubClass_00"]) != null
             && Refusal(["USB", @"USB\DevClass_00", @"USB\COMPOSITE"]) != null;
     }
