@@ -392,7 +392,8 @@ public partial class MainWindow : Window
     private async void OnUsb(object sender, RoutedEventArgs e)
     {
         if (_agent == null) return;
-        var (unit, distro) = (_agent.Settings.Unit, _agent.Settings.Distro);
+        var agent = _agent;                             // the unit the menu is for, also after the view switches
+        var (unit, distro) = (agent.Settings.Unit, agent.Settings.Distro);
         var menu = new ContextMenu { PlacementTarget = UsbButton };
         try
         {
@@ -402,12 +403,17 @@ public partial class MainWindow : Window
                 // "__": a single underscore in a header is an access key
                 var item = new MenuItem { Header = $"{d.BusId}  {d.Id}  {d.Name}{(used ? $"  (for {unit})" : d.Attached ? "  (in WSL)" : "")}".Replace("_", "__") };
                 var give = new MenuItem { Header = $"Give to unit {unit}".Replace("_", "__"), IsEnabled = !used };
-                give.Click += async (_, _) => await UsbAction(() => Give(d, unit, distro));
+                give.Click += async (_, _) => await UsbAction(() => Give(d, agent, distro));
                 var back = new MenuItem { Header = "Return to Windows", IsEnabled = d.Shared || d.Attached };
                 back.Click += async (_, _) => await UsbAction(async () =>
                 {
-                    foreach (var (u, ids) in _usb)
-                        if (ids.Remove(d.Id) && u == _agent!.Settings.Unit && _state != "stopped") await _agent.Post("/usb", new { action = "del", id = d.Id });
+                    foreach (var (u, ids) in _usb.Where(p => p.Value.Contains(d.Id)).ToList())
+                    {
+                        if (_agents.TryGetValue(u, out var a) && a.Alive && await Running(a))
+                            try { await a.Post("/usb", new { action = "del", id = d.Id }); }
+                            catch (HttpRequestException ex) when (ex.Message.Contains("not found")) { }     // the unit never had it
+                        ids.Remove(d.Id);                       // only once it is out of the unit
+                    }
                     await Usb.Return(d);
                     _problem = $"{d.Name} is back in Windows";
                 });
@@ -420,8 +426,11 @@ public partial class MainWindow : Window
         catch (Exception ex) { _problem = "usbipd-win: " + ex.Message; Status(""); }
     }
 
-    private async Task Give(Usb.Device d, string unit, string distro)
+    private static async Task<bool> Running(Agent agent) => (await agent.Status()).GetProperty("state").GetString() != "stopped";
+
+    private async Task Give(Usb.Device d, Agent agent, string distro)
     {
+        var unit = agent.Settings.Unit;
         if (!d.Attached)
         {
             _problem = $"checking {d.Name}…";
@@ -434,7 +443,7 @@ public partial class MainWindow : Window
             await Usb.Attach(d, distro);
         }
         if (!_usb.TryGetValue(unit, out var mine)) _usb[unit] = mine = [];
-        if (_state != "stopped") await _agent!.Post("/usb", new { action = "add", id = d.Id });     // plugged in like into the car
+        if (await Running(agent)) await agent.Post("/usb", new { action = "add", id = d.Id });       // plugged in like into the car
         mine.Add(d.Id);
         _problem = "";
     }
