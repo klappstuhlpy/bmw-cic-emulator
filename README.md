@@ -22,6 +22,16 @@ for the real unit. Both run on the car's own firmware: an example car (`f13-us`)
   writes the stick script to its flash, see `docs/firmware.md`) turns it into a profile.
 - Hosts: macOS (Cocoa window) and Linux, also in WSL2 (GTK window).
 
+## Screenshots
+
+The example car (`f13-us`) running in the emulator with `--enable-apps`.
+
+| | |
+|---|---|
+| ![Main menu](docs/img/main-menu.png)<br>Main menu | ![Radio menu](docs/img/radio.png)<br>Radio |
+| ![CD/Multimedia menu with the Apps entry](docs/img/apps-entry.png)<br>The added "Apps" entry | ![List of installed apps](docs/img/apps-list.png)<br>The installed apps |
+| ![Status app](docs/img/status-app.png)<br>Status app: platform, apps and log | |
+
 ## Safety
 
 The unit in a car is a running production system and there is no practical reflash path. Read `CLAUDE.md` before touching a car; its
