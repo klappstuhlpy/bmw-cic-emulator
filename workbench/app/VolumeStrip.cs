@@ -19,6 +19,9 @@ public sealed class VolumeStrip : DockPanel
     private int _port;
     private CancellationTokenSource? _stop;
 
+    /// <summary>The fader or the wheel turned by this many knob steps (+ louder): the unit gets them as its volume knob.</summary>
+    public event Action<int>? Turned;
+
     public VolumeStrip()
     {
         Width = 90;
@@ -36,13 +39,14 @@ public sealed class VolumeStrip : DockPanel
         Children.Add(mute);
         Children.Add(values);
         Children.Add(_meter);
-        _meter.ToolTip = "the unit's sound on this PC: drag or scroll the fader (middle = as sent, above = louder, double-click = back to 0 dB); the bars show the level";
+        _meter.ToolTip = "the unit's sound on this PC: drag or scroll the fader: it turns the unit's volume knob and sets the level on this PC (middle = as sent, above = louder, double-click = back to 0 dB); the bars show the level";
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         timer.Tick += (_, _) =>
         {
             _meter.Tick();
             gain.Text = Meter.Show(_meter.FaderDb);
             peak.Text = Meter.Show(_meter.PeakDb);
+            if (_meter.TakeSteps() is var n && n != 0) Turned?.Invoke(n);
         };
         timer.Start();
     }
@@ -104,7 +108,9 @@ public sealed class VolumeStrip : DockPanel
         var pcm = MemoryMarshal.AsBytes<short>(new short[] { 30000, -30000 }).ToArray();
         Scale(pcm, Math.Pow(10, 12 / 20.0));
         var s = MemoryMarshal.Cast<byte, short>(pcm);
-        return s[0] == short.MaxValue && s[1] == short.MinValue
+        var meter = new Meter();
+        meter.Turn(-3);
+        return s[0] == short.MaxValue && s[1] == short.MinValue && meter.TakeSteps() == 3 && meter.TakeSteps() == 0
             && Meter.Db(0) == 12 && Meter.Db(0.5) == 0 && double.IsNegativeInfinity(Meter.Db(1));
     }
 
@@ -122,6 +128,16 @@ public sealed class VolumeStrip : DockPanel
         private long _last = Environment.TickCount64;
 
         public bool Muted;
+        public const double Step = 0.02;       // of the fader per knob step, one notch of the mouse wheel
+        private double _sent = 0.5;            // the fader position the unit's knob has been turned to
+
+        /// <summary>Knob steps the fader has moved since the last call, at most 20 (what one request takes).</summary>
+        public int TakeSteps()
+        {
+            var n = Math.Clamp((int)Math.Round((_sent - _position) / Step), -20, 20);
+            _sent -= n * Step;
+            return n;
+        }
         public double FaderDb => Db(_position);
         public double Gain => Muted || double.IsNegativeInfinity(FaderDb) ? 0 : Math.Pow(10, FaderDb / 20);
         public double PeakDb => Math.Max(_hold[0], _hold[1]) is var p && p > Floor ? p : double.NegativeInfinity;
@@ -136,6 +152,8 @@ public sealed class VolumeStrip : DockPanel
             var next = i + 1 < Marks.Length ? Marks[i + 1] : Floor;
             return Marks[i] + (next - Marks[i]) * (at - i);
         }
+
+        internal void Turn(int notches) => _position = Math.Clamp(_position + notches * Step, 0, 1);
 
         public void Feed((double Left, double Right) peak)
         {
@@ -169,7 +187,7 @@ public sealed class VolumeStrip : DockPanel
         protected override void OnMouseUp(MouseButtonEventArgs e) => ReleaseMouseCapture();
         protected override void OnMouseWheel(MouseWheelEventArgs e)
         {
-            _position = Math.Clamp(_position - e.Delta / 120 * 0.02, 0, 1);
+            _position = Math.Clamp(_position - e.Delta / 120 * Step, 0, 1);
             InvalidateVisual();
         }
 

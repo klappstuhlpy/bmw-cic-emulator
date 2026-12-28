@@ -1,17 +1,27 @@
 # Getting started
 
-From a fresh clone to a booted emulator. macOS only.
+From a fresh clone to a booted emulator, on macOS or Linux (also in WSL2 on Windows 11).
 
 ## What you need
 
 | item | for | where it goes |
 |---|---|---|
 | Python 3.12+ | the `cic` command | a venv in the repo: `python3 -m venv .venv && .venv/bin/pip install -e .` |
-| QEMU build dependencies (Homebrew: ninja, pkg-config, glib, pixman, libpng), curl, tar, patch | the patched QEMU | `cic qemu build` downloads QEMU 11.1.4 (hash-pinned) and applies `emulator/qemu/patches/` |
+| QEMU build dependencies (macOS, Homebrew: ninja, pkg-config, glib, pixman, libpng; Linux: below), curl, tar, patch | the patched QEMU | `cic qemu build` downloads QEMU 11.1.4 (hash-pinned) and applies `emulator/qemu/patches/` |
 | Docker | the guest and car binaries are cross-built in a container | build the image once: `docker build --platform linux/386 -t bmw-cic-sh4-sdk:qnx632 sdk/` |
 | QNX Software Development Platform 6.3.2 (SH-4 target) | the cross compiler, mounted read-only into that container | unpacked at `third_party/downloads/qnx632-sdk` (you obtain it; it is not redistributable). Official source: QNX's Download Center lists "QNX Momentics 6.3.2 [EOL]" under Legacy Products, [QNX Momentics Development Suite 6.2 and 6.3](https://www.qnx.com/download/group.html?programid=9193) (end of life since 31 Dec 2022); its download page asks for a myQNX login (whether an account without a 6.3.2 licence may download it is not known). No other official source is known. To unpack, see below |
 | Your CIC firmware | the HMI and system files the emulator runs | `firmware/local/<profile>/`, made from a dump of your car: `cic car dump` and `cic firmware import DIR` (ssh, recommended), or `cic usb import` (the USB fallback); see [firmware.md](firmware.md) |
-| ffmpeg (optional) | native Android Auto video decode on the Mac | on `PATH` |
+| ffmpeg (optional) | native Android Auto video decode on the host | on `PATH`, or `CIC_FFMPEG=<path>` |
+
+On Debian or Ubuntu, also in WSL2:
+
+```sh
+sudo apt-get install -y build-essential ninja-build pkg-config libglib2.0-dev libpixman-1-dev libpng-dev libslirp-dev libgtk-3-dev \
+    flex bison python3-venv git curl tar xz-utils patch perl netcat-openbsd iproute2 lsof ffmpeg libarchive-tools
+```
+
+`libslirp-dev` gives the emulated unit its network, `libgtk-3-dev` the window (WSLg shows it on Windows). In WSL2, keep the clone in the Linux
+file system, not under `/mnt/c`: the disk images are sparse. An x86 host builds the 32-bit SDK container natively.
 
 `private/`, `third_party/` (except the submodule links), `firmware/local/` and `var/` are gitignored. Your firmware never enters a commit.
 

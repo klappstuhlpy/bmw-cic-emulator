@@ -297,6 +297,16 @@ Notes: `emu/unit-notes/unit.md`.
   single-thread TCG the request was still BUSY (data words dropped, every mount "Corrupted file system detected").
 - Debug aid: `CICEMU_IRL_TRACE=1` prints every FPGA IRL change (irlmon/irlmsk/cicmask) on stderr. Off by default.
 
+## 0039 - r2d: the EFS_RO window is 64 MiB, in area 0 (2026-12-27)
+
+`hw/sh4/r2d.c`. Plain `diff -u` against the tree after 0038; apply with `patch -p1`. Replaces 0034's address of `cicnv`.
+- `cicnv` (EFS_RO) moves from 0x06000000 (<= 32 MiB) to 0x00000000 (<= 64 MiB), all of area 0: some cars' `fs0p3` is larger than 32 MiB
+  (44.25 MiB on an F30, reported by the DotRhAM fork). Guest: `devf-ram -i9 -s0x20000000,64m,,,256k`: devf-ram
+  takes address 0 for "none" and simulates an empty flash in RAM (tested), so it gets the mirror (the CPU ignores physical address bits 29 to 31).
+- The board's boot flash, which was there, is left out when `cicnv` is given; the CIC boots from RAM.
+- No device moves. (A window at 0x01000000 would cover the host pipes at 0x04B00000.) It no longer overlaps the shadow mode's host pipe at 0x06400000.
+- `cic` grows the `nv-efs.bin` of an existing unit with erased flash (0xFF). QEMU and the images must both be rebuilt; boot snapshots are made again.
+
 ## 0035 - sh4 / r2d: migratable machine state (2026-12-19, boot snapshots)
 
 Upstream marks the SH-4 CPU `unmigratable` and the sh7750/sh7785 on-chip blocks, the TMU, the SCIF, the r2d FPGA and the

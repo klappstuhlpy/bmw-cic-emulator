@@ -3,6 +3,8 @@
 Server (inside `cic run`): a unix socket, one command per line, reply lines ended by a line '.'.  Commands:
   key NAME..            tap keys (enter, BACK, MENU, OPTION, RADIO, CD, NAV, TEL, up/right/down/left, quit = BACK held long)
   hold NAME SECS        hold a key               rot N             knob detents (+ clockwise, - counter-clockwise)
+  volume N [wheel]      volume knob (or the steering wheel's volume buttons), + louder; only the message to the HMI: in the emulator no
+                        program changes a volume
   button NAME [SECS]    a button that reaches the HMI over MOST: voice, phone (steering wheel), fav1..fav8 (favourites; 3 s stores)
   shot [NAME]           screenshot, replies the .png path (the .ppm lies beside it)
   wait-quiet [SECS]     until the screen stops changing, replies the .png path
@@ -87,7 +89,7 @@ class Server:
         cmd = w[0] if w else ''
         arg = w[1] if len(w) > 1 else ''
         g = self.s.guest
-        if cmd in ('key', 'hold', 'rot', 'wait-quiet') and not self.ready.is_set():
+        if cmd in ('key', 'hold', 'rot', 'volume', 'wait-quiet') and not self.ready.is_set():
             return 'ERR HMI not input-ready yet (menu not drawn); try again'
         if cmd == 'key':
             for k in arg.split():
@@ -103,6 +105,10 @@ class Server:
             for _ in range(abs(n)):
                 self.keys.detent(n)
                 time.sleep(cfg.keys.rotate_gap)
+            return 'ok'
+        if cmd == 'volume':
+            n, *wheel = arg.split()
+            self._inject(volume_steps(int(n), wheel == ['wheel']))
             return 'ok'
         if cmd == 'shot':
             p = g.shot(arg or 'shot')
@@ -144,10 +150,7 @@ class Server:
                 steps = [(fav(1), 0.3), (fav(2), float(secs)), (fav(1), 0.2), (fav(0), 0)]      # finger on it, pressed, released
             else:
                 return 'ERR button: voice, phone, fav1..fav8'
-            for line, wait in steps:
-                with self.lock:
-                    g.type('echo "%s" >> /dev/shmem/inj' % line)
-                time.sleep(wait)
+            self._inject(steps)
             return 'ok'
         if cmd == 'reset':
             self.ready.clear()
@@ -199,6 +202,11 @@ class Server:
             time.sleep(0.3)
         return 'ERR no console line with %r within %s s' % (pat, secs)
 
+    def _inject(self, steps):
+        for line, wait in steps:
+            self.type('echo "%s" >> /dev/shmem/inj' % line)
+            time.sleep(wait)
+
     def type(self, cmd: str):
         """a guest console command, not waited for"""
         with self.lock:
@@ -228,6 +236,21 @@ class Server:
             os.unlink(self.path)
         except OSError:
             pass
+
+
+def volume_steps(n: int, wheel: bool = False) -> list[tuple[str, float]]:
+    """(inject line, pause after it) for N volume steps, as recorded on the car (docs/research/LEDGER.md, centre panel and wheel): the
+    knob is CECenterStack 15.0C CAudioVolumeButtonCS [direction 02 up / 01 down, up to 4 steps], then 00 00; the wheel's button is
+    ControlElementsMFL 15.02 CAudioVolumeButton, held = direction, released = 00.  HmiMain only takes them where it subscribes (the
+    terminal UI of A4A apps); on the car the volume itself is changed by the main process, which the emulator does not run"""
+    d, steps = 2 if n > 0 else 1, []
+    if wheel:
+        for _ in range(abs(n)):
+            steps += [(most(0x15, 0x02, 0x401, [d]), 0.15), (most(0x15, 0x02, 0x401, [0]), 0.1)]
+    else:
+        for i in range(0, abs(n), 4):
+            steps += [(most(0x15, 0x0C, 0xC01, [d, min(4, abs(n) - i)]), 0.05), (most(0x15, 0x0C, 0xC01, [0, 0]), 0.05)]
+    return steps
 
 
 def socket_path(name: str) -> str:

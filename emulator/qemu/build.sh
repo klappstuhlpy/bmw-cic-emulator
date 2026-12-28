@@ -5,7 +5,8 @@
 #   3. configure into var/qemu/build with the options below, then ninja qemu-system-sh4
 # Result: var/qemu/build/qemu-system-sh4 (override the binary the runners use with CIC_QEMU; the output root with CIC_VAR).
 # Re-running is cheap: the source is re-extracted only when the patch set or version changes, ninja only rebuilds what changed.
-# Needs: curl, tar, patch, and QEMU's own build deps (ninja, pkg-config, glib, pixman, libpng; Homebrew on macOS).
+# Needs: curl, tar, patch, and QEMU's own build deps (ninja, pkg-config, glib, pixman, libpng; Homebrew on macOS;
+# on Debian/Ubuntu: build-essential ninja-build pkg-config libglib2.0-dev libpixman-1-dev libpng-dev libslirp-dev libgtk-3-dev flex bison).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/../paths.sh"
 
@@ -24,6 +25,7 @@ CONFIGURE_ARGS="--target-list=sh4-softmmu --disable-docs --disable-werror --enab
 TARBALL=$QEMU_DIR/qemu-$VERSION.tar.xz
 mkdir -p "$QEMU_DIR"
 
+command -v shasum >/dev/null 2>&1 || shasum() { shift 2; sha256sum "$@"; }     # called as: shasum -a 256 [FILE]
 sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
 # ---- 1. download + verify ----
