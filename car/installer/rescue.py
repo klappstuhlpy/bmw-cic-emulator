@@ -14,7 +14,6 @@ The removal's commands do not go through connect.py's guard, which refuses every
 import argparse
 import os
 import re
-import socket
 import sys
 import time
 
@@ -50,7 +49,7 @@ def say(*x):
 def running_time(host: str, port: int) -> str:
     """the unit's own running time, from the stamps of its message trace (receive only)"""
     try:
-        with socket.create_connection((host, port), timeout=1) as k:
+        with connect.lan.connect(host, port, 1) as k:
             k.settimeout(2)
             buf = b''
             while len(buf) < 4096:
@@ -66,10 +65,7 @@ def running_time(host: str, port: int) -> str:
 def login(host: str, port: int, user: str, password: str):
     """waits until telnet lets us in; -> the session"""
     while True:
-        try:
-            with socket.create_connection((host, port), timeout=1):
-                pass
-        except OSError:
+        if not connect.lan.answers(host, port, 1):
             time.sleep(0.2)
             continue
         s = connect.Telnet(host, port, 2)

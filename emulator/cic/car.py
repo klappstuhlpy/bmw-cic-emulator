@@ -30,7 +30,7 @@ from .console import good, head, say, table, warn
 POOLS, POOLS_EMU, POOLS_LOW = 200, 20, 10      # one-use entropy pools brought; the stock below which more are brought (one per start of the CIC)
 CODING = '/dev/eeprom/Coding/Cod_Master/HMI'   # REMOTE_HMI = byte 19, bits 3-5 (car/platform/cicprobe.c)
 COD_MASTER = '/dev/eeprom/Coding/Cod_Master'   # the unit's live coding store; the six Cod_Master files HmiMain reads
-CODEWRITE = os.path.join(paths.CAR, 'coding', 'build', 'codewrite')     # writes coding, on an emulated unit and on the car (car/coding)
+CODEWRITE = os.path.join(paths.CAR, 'coding', 'codewrite')     # writes coding, on an emulated unit and on the car (car/coding)
 SMALL = 1 << 20                                # a bigger settings file (a recording) is not copied to the Mac; app.sh keeps it on the unit
 LATER = ('the running HMI is the version this installer was made for', 'EFS_RO is read-only and has room; 4 MB are free on the hard disk',
          'the backup on the Mac equals the live Plugins tree, again right before the flash window')
@@ -114,13 +114,12 @@ class Unit:
             raise SystemExit('Not confirmed.  ' + UNCHANGED)
 
     def answers(self, port_key: str, secs: float = 20) -> bytes:
-        """the first bytes a service sends (nc, as connect.py: a port check alone succeeds on an emulated unit's forwards)"""
-        p = subprocess.Popen(self.c.nc_argv(self.tc['CIC_HOST'], self.tc[port_key], 5), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        """the first bytes a service sends (a port check alone succeeds on an emulated unit's forwards)"""
         try:
-            return os.read(p.stdout.fileno(), 256) if select.select([p.stdout], [], [], secs)[0] else b''
-        finally:
-            p.kill()
-            p.communicate()
+            with self.c.lan.connect(self.tc['CIC_HOST'], self.tc[port_key], 5) as s:
+                return s.recv(256) if select.select([s], [], [], secs)[0] else b''
+        except OSError:
+            return b''
 
     def ssh_state(self) -> str:
         """ok; refused: sshd answers but does not take our key; none: no sshd.  The connection stays open for the commands that follow"""
@@ -438,7 +437,7 @@ def write_coding(u: 'Unit', old: dict, new: dict):
             raise SystemExit('refusing to change the length of %s (%d bytes, not %d): coding files are fixed length' % (b, len(old[b]), len(new[b])))
     todo = ['%s:%x:%x:%x' % (b, i, x, y) for b in new for i, (x, y) in enumerate(zip(old[b], new[b])) if x != y]
     if not os.path.isfile(CODEWRITE):
-        raise SystemExit('%s is not built: run  sh car/coding/build.sh.  %s' % (_rel(CODEWRITE), UNCHANGED))
+        raise SystemExit('%s is missing: it is part of the repository (git checkout car/coding/codewrite).  %s' % (_rel(CODEWRITE), UNCHANGED))
     prog, args = '/dev/shmem/codewrite', '/dev/shmem/codewrite.txt'      # RAM; /tmp is a link to it, which FTP does not list
     with u.ftp() as f:
         u.stage.put_files(f, [(prog, _read(CODEWRITE), 0o755), (args, ' '.join(todo).encode(), 0o600)])       # a file: a telnet line is too short for many

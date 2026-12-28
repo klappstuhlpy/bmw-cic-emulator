@@ -6,11 +6,13 @@ guard is exercised directly. Run with:
 
     python3 -m unittest discover -s tests -v
 """
+import errno
 import importlib.util
 import io
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -114,13 +116,35 @@ class KeyFile:
 
 class TestHost(unittest.TestCase):
     """what differs between macOS and Linux"""
-    def test_nc_timeout(self):
-        with mock.patch.object(connect, "MACOS", True):
-            self.assertEqual(connect.nc_argv("h", 23, 6.0), [connect.NC, "-G", "6", "h", "23"])
-            self.assertEqual(connect.nc_argv("h", 23, 2.0, "-z"), [connect.NC, "-G", "2", "-z", "h", "23"])
-        with mock.patch.object(connect, "MACOS", False):
-            self.assertEqual(connect.nc_argv("h", 23, 6.0), [connect.NC, "h", "23"])      # -w would end an idle session
-            self.assertEqual(connect.nc_argv("h", 23, 2.0, "-z"), [connect.NC, "-w", "2", "-z", "h", "23"])
+    def test_plain_sockets_need_no_nc(self):
+        with socket.create_server(("127.0.0.1", 0)) as srv, mock.patch.object(connect.lan, "NC", "/nonexistent"):
+            port = srv.getsockname()[1]
+            self.assertTrue(connect.lan.answers("127.0.0.1", port))
+            s = connect.Telnet("127.0.0.1", port, 2)
+            srv.accept()[0].close()                              # the probe above
+            with srv.accept()[0] as unit:
+                unit.sendall(b"login: ")
+                self.assertTrue(s.expect("login: ", 2)[1])
+                s.send("root\r")
+                self.assertEqual(unit.recv(99), b"root\r")
+            self.assertIsNone(s.expect("more", 2)[1])            # the unit went away
+            self.assertFalse(s.alive())
+        self.assertFalse(connect.lan.answers("127.0.0.1", port))
+        self.assertFalse(connect.Telnet("127.0.0.1", port, 2).alive())
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS only")
+    def test_a_mac_that_blocks_python_goes_through_nc(self):
+        with socket.create_server(("127.0.0.1", 0)) as srv:
+            port = srv.getsockname()[1]
+            with mock.patch.object(socket, "create_connection", side_effect=OSError(errno.EHOSTUNREACH, "No route to host")):
+                self.assertTrue(connect.lan.answers("127.0.0.1", port))
+                srv.accept()[0].close()
+                s = connect.Telnet("127.0.0.1", port, 2)
+                with srv.accept()[0] as unit:
+                    unit.sendall(b"login: ")
+                    self.assertTrue(s.expect("login: ", 2)[1])
+                    s.close()
+                    self.assertEqual(unit.recv(99), b"")         # nc is gone too
 
     def test_linux_finds_the_cable(self):
         out = ("1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n"

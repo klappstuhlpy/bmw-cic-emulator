@@ -8,14 +8,15 @@ for the real unit. Both run on the car's own firmware: an example car (`f13-us`)
 - **App platform** (`car/`): one small plugin that adds an "Apps" entry to the HMI, one supervisor on the unit's HDD, and apps that are
   plain programs with a manifest: native Android Auto (`aa`), Doom (`doom`, with your own WAD) and a minimal `example`. The installer
   is rehearsed on the emulator first.
+- **Coding** (`cic car coding`): read and change the CIC's coding by feature name, on the car or an emulated unit ([docs/coding.md](docs/coding.md)).
+  For a car it needs only Python and the ENET cable.
 - **Research** (`docs/research/`): what is known about the firmware, the HMI and the buses, with evidence labels.
 
 ## Status
 
 - The emulator boots the HMI to the menu, takes keys and knob input, and is covered by `cic test` (24 test groups). By default
   it is the stock car; `cic run --enable-apps` adds the platform, every app and sshd (native Android Auto runs against an Android phone).
-- The app platform and the installer pass their emulator rehearsals. **Nothing in `car/` has been run on a real car** except read-only
-  probes; every on-car behaviour in the documents is labelled `untested` unless a logged test says otherwise.
+- The app platform and the installer pass their emulator rehearsals.
 - One firmware profile ships (`f13-us`, CIC with US coding, personal data replaced by made-up values). To run your own car, bring a dump:
   `cic car dump` over ssh and `cic firmware import DIR` (recommended) or, as a fallback, the USB stick (`cic usb prepare` / `import`; the car's USB mechanism
   writes the stick script to its flash, see `docs/firmware.md`) turns it into a profile.
@@ -98,6 +99,7 @@ Known gaps: the picture stays on screen after the phone disconnects, and with au
 | [docs/getting-started.md](docs/getting-started.md) | prerequisites, builds, first boot, keys |
 | [docs/emulator.md](docs/emulator.md) | `cic run/ctl/unit/snapshot/test`, units, snapshots, what is emulated and what is faked |
 | [docs/car-setup.md](docs/car-setup.md) | `cic car`: install the platform and apps on a car, uninstall, ssh, dump, rescue; the safety gates, rehearsing it first |
+| [docs/coding.md](docs/coding.md) | `cic car coding`: read, change and restore the CIC's coding |
 | [docs/native-apps.md](docs/native-apps.md) | the platform, installing and writing apps, native Android Auto |
 | [docs/car-data.md](docs/car-data.md) | the Car app: live engine values, faults, recording |
 | [docs/hud.md](docs/hud.md) | drawing our own text, icons and gauges on the head-up display: how it works, the rules, the tools |

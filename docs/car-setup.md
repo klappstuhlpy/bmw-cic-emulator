@@ -95,6 +95,10 @@ The unit is at 169.254.199.99 over the OBD-to-ENET cable. `CIC_TARGET` selects t
 `emu` or `emu:NAME` is a running emulated unit through its 127.0.0.1 forwards, with the emulator-only login. The same scripts therefore
 run unchanged against both.
 
+## Coding only
+
+Reading and changing the coding needs none of the installation below: see [coding.md](coding.md).
+
 ## Rehearse on the emulator first
 
 ```sh

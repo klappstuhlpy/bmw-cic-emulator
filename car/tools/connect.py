@@ -6,10 +6,8 @@ unit at 169.254.199.99:
 
   ssh         PRIMARY since 2026-12-16: one /usr/bin/ssh per command, publickey
               only, BatchMode=yes so a rejected key fails fast instead of hanging
-  telnet      FALLBACK: /usr/bin/nc over a pipe (Python's socket.connect() to this
-              host intermittently dies with "No route to host" while nc/curl reach
-              it in the same second -- never use raw sockets for the telnet
-              session). Manual IAC negotiation (WONT every DO, DONT every WILL),
+  telnet      FALLBACK: a socket from lan.py (which goes through nc only on a Mac
+              that keeps Python off the cable). Manual IAC negotiation (WONT every DO, DONT every WILL),
               PATH exported right after login because the bare shell has none
   ftp         ACTIVE mode only -- PASV advertises the unit's unroutable 160.48.x
 
@@ -42,7 +40,6 @@ import argparse, ftplib, os, re, select, shlex, socket, subprocess, sys, tempfil
 
 HOST = "169.254.199.99"
 MACOS = sys.platform == "darwin"
-NC = "/usr/bin/nc"
 CURL = "/usr/bin/curl"
 SSH = "/usr/bin/ssh"
 PORT_TELNET, PORT_FTP, PORT_SSH = 23, 21, 22
@@ -98,6 +95,7 @@ SSH_OPTS = ["-o", "StrictHostKeyChecking=no",    # no known_hosts file exists
 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lan
 import cictarget                  # CIC_TARGET=car (default) | emu | emu:NAME -- car/tools/cictarget.py
 # Where the SSH client key is expected to live unless CIC_SSH_KEY says otherwise.
 # The key is never read by this client -- only handed to ssh(1) -- and no
@@ -934,31 +932,25 @@ class Ssh:
 
 
 # =============================================================================
-# Transport: nc over a pipe (FALLBACK). Manual IAC. (No Python sockets -- see module doc.)
+# Transport: telnet over a socket (FALLBACK). Manual IAC.
 # =============================================================================
-
-
-def nc_argv(host, port, secs, *flags):
-    """nc with a connect timeout.  -G is macOS's; elsewhere -w would also end an idle session, so only a port check (-z) gets it."""
-    wait = ["-G", f"{secs:g}"] if MACOS else ["-w", f"{max(1, round(secs))}"] if "-z" in flags else []
-    return [NC, *wait, *flags, host, str(port)]
 
 
 class Telnet:
     def __init__(self, host, port, connect_timeout=6.0):
-        self.proc = subprocess.Popen(
-            nc_argv(host, port, connect_timeout),
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, bufsize=0)
+        try:
+            self.sock = lan.connect(host, port, connect_timeout)
+        except OSError:
+            self.sock = None                   # like a closed session: expect() finds nothing
         self.buf = ""
         self._st, self._verb = 0, 0
 
     # -- raw I/O ------------------------------------------------------------
     def _write(self, b):
         try:
-            self.proc.stdin.write(b)
-            self.proc.stdin.flush()
-        except (BrokenPipeError, ValueError):
+            if self.sock:
+                self.sock.sendall(b)
+        except OSError:
             pass
 
     def send(self, s):
@@ -966,12 +958,17 @@ class Telnet:
 
     def _pump(self, timeout):
         """Read one chunk, answer IAC negotiation, append the plain text to buf."""
-        r, _, _ = select.select([self.proc.stdout], [], [], timeout)
-        if not r:
-            return False
-        data = os.read(self.proc.stdout.fileno(), 8192)
+        data = b""
+        if self.sock:
+            if not select.select([self.sock], [], [], timeout)[0]:
+                return False
+            try:
+                data = self.sock.recv(8192)
+            except OSError:
+                pass
         if not data:
-            raise SessionError("nc closed the connection (unit dropped it or connection "
+            self.close()
+            raise SessionError("the connection is closed (unit dropped it or connection "
                                "never came up)")
         out = bytearray()
         for byte in data:
@@ -1040,26 +1037,19 @@ class Telnet:
         return text
 
     def alive(self):
-        return self.proc.poll() is None
+        return self.sock is not None
 
     def close(self):
-        try:
-            self.proc.stdin.close()
-        except Exception:
-            pass
-        if self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(2)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
+        if self.sock:
+            self.sock.close()
+            self.sock = None
 
     # -- login --------------------------------------------------------------
     def login(self, user, password, timeout=12.0):
         text, m = self.expect(r"login:\s*", timeout)
         if not m:
             if not text:
-                raise SessionError(f"no response within {timeout:g}s -- nc could not "
+                raise SessionError(f"no response within {timeout:g}s -- could not "
                                    f"connect, or the unit is not answering (ignition off?)")
             raise SessionError("no `login:` prompt (got %r). Wrong port, or the "
                                "service is not a telnetd." % text[-160:])
@@ -1116,17 +1106,6 @@ class Telnet:
 
 
 # ------------------------------------------------------------------- info mode
-def nc_probe(host, port, t=2.0):
-    """Port check through `nc -z`, not Python sockets (sockets lie on this link)."""
-    try:
-        p = subprocess.run(nc_argv(host, port, t, "-z"),
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=t + 3)
-        return p.returncode == 0
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-
-
 def do_info(a):
     name = IFACE or link_local_iface()
     print(f"[*] link: interface {name or '(none with a 169.254 address)'}")
@@ -1148,10 +1127,10 @@ def do_info(a):
     else:
         print(f"[*] our side: {ip.group(1)}")
 
-    print(f"\n[*] ports on {a.host} (nc -z, no payload sent)")
+    print(f"\n[*] ports on {a.host} (connect only, no payload sent)")
     open_ports = []
     for port, label in PORTS:
-        ok = nc_probe(a.host, port)
+        ok = lan.answers(a.host, port)
         open_ports.append(port) if ok else None
         print(f"    {port:5d}  {label:12s} {'OPEN' if ok else '-'}")
     if PORT_TELNET not in open_ports and PORT_SSH not in open_ports:
@@ -1390,9 +1369,8 @@ def iface_ipv4(iface):
 
 
 def python_can_reach(host, port, t=3.0):
-    """Probe what Python itself can do. On this Mac the interpreter is denied
-    local-network access: every LAN connect returns EHOSTUNREACH while
-    /usr/bin/nc and /usr/bin/curl reach the unit in the same second."""
+    """Probe what Python itself can do: a Mac can keep it off the cable
+    (lan.py), while /usr/bin/curl reaches the unit in the same second."""
     s = socket.socket()
     s.settimeout(t)
     try:
@@ -1554,7 +1532,7 @@ def do_ftp(a):
                 f.close()
 
     print("[*] Python has no local-network access here (EHOSTUNREACH on every LAN\n"
-          "    host, while nc/curl work) -- using curl for FTP. Still ACTIVE mode.",
+          "    host, while curl works) -- using curl for FTP. Still ACTIVE mode.",
           file=sys.stderr)
     return ftp_curl(a, user, pw)
 

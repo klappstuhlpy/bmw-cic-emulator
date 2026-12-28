@@ -1,4 +1,5 @@
 """Tests that need no emulator: the guard's offline regression tests and the machine audits of the built car binaries."""
+import hashlib
 import os
 import subprocess
 import sys
@@ -34,6 +35,11 @@ AUDITS = [
 
 def run_audits(t: Test) -> int:
     """the machine audits of the built car binaries (the builds run them too); every PASS/FAIL line is a check"""
+    d = os.path.join(paths.CAR, 'coding')                      # codewrite is in the repository as built
+    with open(os.path.join(d, 'SHA256SUMS')) as f:
+        for want, name in (l.split() for l in f):
+            with open(os.path.join(d, name), 'rb') as b:
+                t.C('car/coding/%s belongs to the build in the repository (else: sh car/coding/build.sh)' % name, hashlib.sha256(b.read()).hexdigest() == want)
     for name, path in AUDITS:
         if name == 'route' and t.skip('aa', 'route audit'):
             continue

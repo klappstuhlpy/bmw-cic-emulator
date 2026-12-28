@@ -21,7 +21,7 @@ printf '/bin/ls /mnt/hbuser\n' | ./.venv/bin/python car/tools/connect.py shell
 
 | mode | what it does |
 |---|---|
-| `info` | `ifconfig en8`, `nc -z` port check, ARP table. No login, no payload. |
+| `info` | `ifconfig en8`, port check, ARP table. No login, no payload. |
 | `run "a" "b"` | guard + send each command, 40-line cap each (`--lines N`), exit 2 if anything was refused. |
 | `shell` | line-at-a-time on stdin, output streamed. `shell -- "a" "b"` is a non-interactive list. |
 | `ftp ls [path]` / `ftp get <remote> <local>` | active mode only. Read direction. |
@@ -68,10 +68,10 @@ Every refusal names its rule and what to do instead, and prints to stderr:
 
 ## Gotchas this file already handles (don't rediscover them)
 
-- **Python sockets are denied local-network access on this Mac.** Every LAN
-  `connect()` returns `EHOSTUNREACH` (errno 65) — even to its own interface —
-  while `/usr/bin/nc` and `/usr/bin/curl` reach the unit in the same second.
-  So the telnet transport is `nc` over a pipe, never a socket.
+- **A Mac can keep Python off the local network** (Privacy & Security, Local
+  Network): every LAN `connect()` then returns `EHOSTUNREACH` (errno 65) while
+  Apple's `/usr/bin/nc` and `/usr/bin/curl` reach the unit in the same second.
+  `lan.py` uses a plain socket and goes through `nc` only in that case.
 - **Telnet IAC**: replies `WONT` to every `DO`, `DONT` to every `WILL`, skips
   `SB … SE`, and strips IAC from displayed output.
 - **Bare `PATH`**: the session starts with no `PATH`; the helper exports

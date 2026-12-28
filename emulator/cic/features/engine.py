@@ -7,16 +7,20 @@ the Mac.  The app in the emulator is the car's own, unchanged; emulator/guest/fa
            the car's number (VIN).
   session  a recorded session: its NAME.engine.jsonl, played at the speed it was made, over and over"""
 import bisect
-import errno
 import json
 import os
 import socket
-import subprocess
 import sys
 import threading
 import time
 
+import paths
+
 from .. import console
+
+if paths.CAR_TOOLS not in sys.path:
+    sys.path.insert(0, paths.CAR_TOOLS)
+import lan  # noqa: E402  (car/tools: the connection to the car)
 
 CAR = ('169.254.199.99', 10200)
 HELLO, READY = bytes.fromhex('000806db00010002'), bytes.fromhex('00040109')
@@ -56,25 +60,6 @@ def frames(s: socket.socket):
         if not d:
             return
         b += d
-
-
-def connect(addr) -> socket.socket:
-    """a connection to the car.  macOS keeps programs without the "Local Network" permission (System Settings, Privacy & Security) off the
-    cable: "No route to host", for Homebrew's Python but not for Apple's own programs.  Then through /usr/bin/nc, as the tap goes through
-    /usr/bin/ssh"""
-    try:
-        s = socket.create_connection(addr, 5)
-        s.settimeout(None)
-        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        return s
-    except OSError as e:
-        if sys.platform != 'darwin' or e.errno != errno.EHOSTUNREACH or not os.path.exists('/usr/bin/nc'):
-            raise
-    ours, theirs = socket.socketpair()
-    with theirs:
-        p = subprocess.Popen(['/usr/bin/nc', '-G', '5', str(addr[0]), str(addr[1])], stdin=theirs, stdout=theirs, stderr=subprocess.DEVNULL, start_new_session=True)
-    threading.Thread(target=p.wait, daemon=True).start()
-    return ours
 
 
 class Recorder:
@@ -189,7 +174,7 @@ class Engine:
 
     def _to_car(self, c):
         try:
-            car = connect(self.car)
+            car = lan.connect(*self.car)
         except OSError as e:
             self._say('the car does not answer at %s:%d (%s): OBD cable, ignition?' % (*self.car, e))
             return

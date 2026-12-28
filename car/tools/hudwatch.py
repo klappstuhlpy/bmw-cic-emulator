@@ -4,10 +4,12 @@
 Listens to the trace port (receive only) and notes the unit's own running time next to the Mac's clock, once a second.
 Prints only what matters: silences over 3 s, and a running time that jumped back (= the CIC's computer restarted)."""
 import re
-import subprocess
+import socket
 import sys
 import threading
 import time
+
+import lan
 
 STAMP = re.compile(rb"(\d+):(\d\d):(\d\d)\.(\d+)\]")
 state = {"up": None, "at": 0.0}
@@ -15,15 +17,25 @@ state = {"up": None, "at": 0.0}
 
 def reader(host, port, end):
     while time.time() < end:
-        p = subprocess.Popen(["nc", *(["-G", "3"] if sys.platform == "darwin" else []), host, port], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        state["p"] = p
-        for line in p.stdout:
-            m = STAMP.search(line)
-            if m:
-                h, mi, s, _ = map(int, m.groups())
-                state["up"], state["at"] = h * 3600 + mi * 60 + s, time.time()
-        p.wait()
+        try:
+            with lan.connect(host, port, 3) as c, c.makefile("rb") as f:
+                state["c"] = c
+                for line in f:
+                    m = STAMP.search(line)
+                    if m:
+                        h, mi, s, _ = map(int, m.groups())
+                        state["up"], state["at"] = h * 3600 + mi * 60 + s, time.time()
+        except OSError:
+            pass
         time.sleep(1)
+
+
+def hang_up():
+    """ends the reader's wait on a connection"""
+    try:
+        state["c"].shutdown(socket.SHUT_RDWR)
+    except (KeyError, OSError):
+        pass
 
 
 def main():
@@ -44,9 +56,9 @@ def main():
     while time.time() < end:
         time.sleep(1)
         up, age = state["up"], time.time() - (state["at"] or begun)
-        if age > 6 and state.get("p") and time.time() - state.get("kick", 0) > 6:
+        if age > 6 and state.get("c") and time.time() - state.get("kick", 0) > 6:
             state["kick"] = time.time()                     # a restarted unit never closes the old connection: open a new one
-            state["p"].kill()
+            hang_up()
         if age > 3 and not quiet:
             quiet = True
             say("SILENT, last running time %s" % up)
@@ -61,9 +73,7 @@ def main():
                 say("running time %d:%02d" % divmod(up, 60))
             last = up
             say("up %d:%02d" % divmod(up, 60), False)
-    p = state.get("p")
-    if p:
-        p.kill()
+    hang_up()
     say("finished: %d restart(s), running time %s" % (resets, "unknown" if last is None else "%d:%02d" % divmod(last, 60)))
 
 
