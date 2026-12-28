@@ -60,6 +60,7 @@ public partial class MainWindow : Window
     {
         _preview = preview;
         InitializeComponent();
+        Volume.Turned += OnVolumeTurned;
         AddButtons();
         RouteName.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => UpdateUi()));
         RouteName.SelectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateUi);
@@ -807,6 +808,14 @@ public partial class MainWindow : Window
         var extra = ScreenHost.ActualHeight - ScreenHost.ActualWidth * Shape;
         var height = Math.Clamp(ActualHeight - extra, MinHeight, Math.Max(MinHeight, SystemParameters.WorkArea.Height));
         if (Math.Abs(height - ActualHeight) > 1) Height = height;
+    }
+
+    /// <summary>The volume strip turned: the same steps on the unit's volume knob.</summary>
+    private async void OnVolumeTurned(int n)
+    {
+        if (_agent is not { Alive: true } agent || !CanDrive) return;
+        try { await agent.Post("/volume", new { n }); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Notify(e.Message); }
     }
 
     private async Task Send(KeyMap.Entry entry)

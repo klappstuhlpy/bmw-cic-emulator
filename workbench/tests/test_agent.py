@@ -168,6 +168,16 @@ class AgentTest(unittest.TestCase):
         for bad in ({'name': 'fav9'}, {'name': 'voice\nquit'}, {'name': 'voice', 'secs': 60}):
             self.assertEqual(self.call('/button', bad)[0], 400)
 
+    def test_volume_knob(self):
+        self.unit()
+        self.assertEqual(self.call('/volume', {'n': -6})[0], 200)
+        time.sleep(1.5)
+        sent = [t.split('"')[1].split()[9:] for t in self.session.guest.typed]     # 'hex' + header: from the function on
+        self.assertEqual(sent, [['0C', '01', '0C', '00', '01', '04'], ['0C', '01', '0C', '00', '00', '00'],
+                                ['0C', '01', '0C', '00', '01', '02'], ['0C', '01', '0C', '00', '00', '00']])
+        for bad in ({'n': 0}, {'n': 21}, {'n': '1'}):
+            self.assertEqual(self.call('/volume', bad)[0], 400)
+
     def test_coding_values_follow_byte_and_mask(self):
         listing = "HMI 1 0x38 REMOTE_HMI [('0x1', '-'), ('0x0', 'nicht_aktiv')]\nnoise\nHMI 9 0x1 PAST_THE_END [('0x1', '-')]"
         got = files.features(listing, {'HMI': bytes([0, 0x08])})

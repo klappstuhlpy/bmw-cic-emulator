@@ -109,6 +109,13 @@ def rot(ctx: typer.Context, n: Annotated[int, typer.Argument(help='detents: + cl
 
 
 @ctl_app.command()
+def volume(ctx: typer.Context, n: Annotated[int, typer.Argument(help='steps: + louder, - quieter')],
+           wheel: Annotated[bool, typer.Option('--wheel', help="the steering wheel's buttons, not the knob")] = False):
+    """Turn the volume knob: the HMI gets the car's message (no program here changes a volume)."""
+    _ctl(ctx, 'volume %d%s' % (n, ' wheel' if wheel else ''))
+
+
+@ctl_app.command()
 def shot(ctx: typer.Context, name: Annotated[str, typer.Argument(help='file name stem')] = 'shot'):
     """Take a screenshot; prints the .png path."""
     _ctl(ctx, 'shot ' + name)

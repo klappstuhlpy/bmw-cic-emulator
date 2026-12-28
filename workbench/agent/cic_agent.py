@@ -358,6 +358,12 @@ class Agent:
             raise Refused(400, 'secs: 0 to 10')
         self.press('button %s %s' % (name, secs))
 
+    def volume(self, body):
+        n = body.get('n')
+        if not isinstance(n, int) or not 0 < abs(n) <= 20:
+            raise Refused(400, 'n: 1 to 20 steps, negative is quieter')
+        self.press('volume %d' % n)
+
     def rot(self, body):
         n = body.get('n')
         if not isinstance(n, int) or not 0 < abs(n) <= 20:
@@ -408,7 +414,7 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None, ho
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
     gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen, '/splash': agent.splash}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
+    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):
