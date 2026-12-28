@@ -116,7 +116,7 @@ def volume(ctx: typer.Context, n: Annotated[str, typer.Argument(help='steps (+ l
 
 
 @ctl_app.command()
-def rootvol(ctx: typer.Context, what: Annotated[str, typer.Argument(help='on or off')] = 'on',
+def rootvol(ctx: typer.Context, what: Annotated[str, typer.Argument(help='on, off or show')] = 'on',
             sw: Annotated[str, typer.Argument(help='M12162A (F25, HMI 1123S) or M12051A')] = 'M12162A'):
     """Memory stand-in for a volume popup (a process named CicHighEceUsaRoot): tests its reading and drawing, not the car."""
     _ctl(ctx, 'rootvol %s %s' % (what, sw))

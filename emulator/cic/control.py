@@ -3,7 +3,7 @@
 Server (inside `cic run`): a unix socket, one command per line, reply lines ended by a line '.'.  Commands:
   key NAME..            tap keys (enter, BACK, MENU, OPTION, RADIO, CD, NAV, TEL, up/right/down/left, quit = BACK held long)
   hold NAME SECS        hold a key               rot N             knob detents (+ clockwise, - counter-clockwise)
-  rootvol on|off [SW]   memory stand-in for a volume popup (SW M12051A|M12162A), then `volume N|mute` moves it
+  rootvol on|off|show [SW]   memory stand-in for a volume popup (SW M12051A|M12162A), then `volume N|mute` moves it
   volume N [wheel]      volume knob (or the steering wheel's volume buttons), + louder; only the message to the HMI: in the emulator no
                         program changes a volume
   button NAME [SECS]    a button that reaches the HMI over MOST: voice, phone (steering wheel), fav1..fav8 (favourites; 3 s stores)
@@ -218,8 +218,13 @@ class Server:
         """start or stop the stand-in for the main process's memory (guest/fakes/root/fake-rootvol.c); prints what a popup needs"""
         what, *sw = args or ['on']
         sw = sw[0] if sw else 'M12162A'
+        if what == 'show':                   # what a popup would read right now
+            if not self.rootvol:
+                return 'ERR the volume stand-in is off (rootvol on)'
+            with self.lock:
+                return self.s.guest.gsh('/usr/bin/popup-reader %s 1' % ' '.join('%x' % v for v in ROOT_SW[self.rootvol]), 60)
         if what not in ('on', 'off') or sw not in ROOT_SW:
-            return 'ERR rootvol on|off [%s]' % '|'.join(ROOT_SW)
+            return 'ERR rootvol on|off|show [%s]' % '|'.join(ROOT_SW)
         if self.rootvol:
             self.type('echo quit >> /dev/shmem/rootvol')
             self.rootvol = ''

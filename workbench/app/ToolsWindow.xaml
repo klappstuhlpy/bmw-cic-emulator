@@ -25,11 +25,14 @@
         </TabItem>
         <TabItem Header="Debug">
             <DockPanel Margin="6">
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                     <Button x:Name="WhereButton" Content="Where is it stuck?" Tag="where" Click="OnDebug" ToolTip="samples what the emulated CPU is running, for a hang"/>
                     <Button Content="GDB server on" Tag="gdb on" Click="OnDebug" ToolTip="open QEMU's gdb stub on a private socket in WSL; the reply names it"/>
                     <Button Content="GDB server off" Tag="gdb off" Click="OnDebug" ToolTip="close the gdb stub"/>
-                </StackPanel>
+                    <Button Content="Volume stand-in on" Tag="rootvol on" Click="OnDebug" Margin="12,0,0,0" ToolTip="fake main process for a volume popup; the volume slider and mute then move its value"/>
+                    <Button Content="Off" Tag="rootvol off" Click="OnDebug" ToolTip="stop the volume stand-in"/>
+                    <Button Content="Show volume" Tag="rootvol show" Click="OnDebug" ToolTip="what a popup would read now"/>
+                </WrapPanel>
                 <TextBox x:Name="Debug" IsReadOnly="True" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
             </DockPanel>
         </TabItem>

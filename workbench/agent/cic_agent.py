@@ -305,8 +305,8 @@ class Agent:
 
     def debug(self, body):
         what = body.get('what')
-        if what not in ('where', 'gdb on', 'gdb off'):
-            raise Refused(400, 'what: where, gdb on or gdb off')
+        if what not in ('where', 'gdb on', 'gdb off', 'rootvol on', 'rootvol off', 'rootvol show'):
+            raise Refused(400, 'what: where, gdb on, gdb off, rootvol on, rootvol off or rootvol show')
         r = self.send(what, 90)
         if r.startswith('ERR'):
             raise Refused(409, r[4:])
