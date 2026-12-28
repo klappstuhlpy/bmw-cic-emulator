@@ -181,9 +181,9 @@ def where(ctx: typer.Context):
 
 
 @ctl_app.command()
-def gdb(ctx: typer.Context, port: Annotated[str, typer.Argument(help='TCP port on 127.0.0.1, or off')] = '1234'):
-    """Open QEMU's gdb stub."""
-    _ctl(ctx, 'gdb ' + port)
+def gdb(ctx: typer.Context, what: Annotated[str, typer.Argument(help='on or off')] = 'on'):
+    """Open QEMU's gdb stub on a private unix socket; prints its path."""
+    _ctl(ctx, 'gdb ' + what)
 
 
 @ctl_app.command('usb')

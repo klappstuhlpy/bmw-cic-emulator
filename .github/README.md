@@ -135,7 +135,7 @@ including key files.
 Free disk space is not shown: the unit has no tool for it.
 
 **Debug** shows where the unit's processor spends its time (useful when it hangs), and opens or closes QEMU's gdb stub
-on `127.0.0.1:1234`. The same from a terminal: `cic ctl where`, `cic ctl gdb 1234|off`.
+on a socket only your WSL user can open (`target remote <path>` in gdb there). The same from a terminal: `cic ctl where`, `cic ctl gdb on|off`.
 
 ### Routes
 A route is a recorded series of key presses, useful for getting back to the screen you are working on.

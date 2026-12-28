@@ -27,7 +27,7 @@
             <DockPanel Margin="6">
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
                     <Button x:Name="WhereButton" Content="Where is it stuck?" Tag="where" Click="OnDebug" ToolTip="samples what the emulated CPU is running, for a hang"/>
-                    <Button Content="GDB server on (port 1234)" Tag="gdb 1234" Click="OnDebug" ToolTip="open QEMU's gdb stub on 127.0.0.1:1234"/>
+                    <Button Content="GDB server on" Tag="gdb on" Click="OnDebug" ToolTip="open QEMU's gdb stub on a private socket in WSL; the reply names it"/>
                     <Button Content="GDB server off" Tag="gdb off" Click="OnDebug" ToolTip="close the gdb stub"/>
                 </StackPanel>
                 <TextBox x:Name="Debug" IsReadOnly="True" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
