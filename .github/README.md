@@ -10,6 +10,27 @@ This is a fork of [isaacrivas10/bmw-cic-emulator](https://github.com/isaacrivas1
 is upstream's work; see [the upstream README](../README.md). This fork adds the Workbench, the changes that let the
 emulator run on Linux (and therefore in Windows' WSL), and a few emulator fixes (see the end of this page).
 
+## Screenshots
+
+### CIC Workbench
+
+The Windows app of this fork, running test units; the coding view shows sample data.
+
+| | |
+|---|---|
+| ![Workbench main window](../docs/img/workbench-main.png)<br>Unit screen, controls and logs | ![Workbench while a unit boots](../docs/img/workbench-boot.png)<br>A unit booting |
+| ![Workbench coding tab](../docs/img/workbench-coding.png)<br>Coding (read only) | ![Workbench connect tab](../docs/img/workbench-connect.png)<br>SSH, FTP and telnet ports |
+
+### The emulated unit
+
+The example car (`f13-us`) running in the emulator with `--enable-apps`.
+
+| | |
+|---|---|
+| ![Main menu](../docs/img/main-menu.png)<br>Main menu | ![Radio menu](../docs/img/radio.png)<br>Radio |
+| ![CD/Multimedia menu with the Apps entry](../docs/img/apps-entry.png)<br>The added "Apps" entry | ![List of installed apps](../docs/img/apps-list.png)<br>The installed apps |
+| ![Status app](../docs/img/status-app.png)<br>Status app: platform, apps and log | |
+
 ## Words used here
 
 | Word | Meaning |
