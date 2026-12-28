@@ -1,4 +1,5 @@
 """One QEMU process: command line, console capture, key serial channel, QMP, screendumps.  Stdlib only."""
+import collections
 import json
 import os
 import re
@@ -159,6 +160,27 @@ class Qemu:
 
     def send_key(self, ev: int, down: bool):
         self.write_key_bytes(frame(ev, down))
+
+    def where(self, n: int = 200) -> str:
+        """what the CPU is running: n samples of pc/pr (stop, read, continue).  One address most of the time = idle, not a loop"""
+        seen = collections.Counter()
+        for _ in range(n):
+            r = self.qmp([{'execute': 'stop'}, {'execute': 'human-monitor-command', 'arguments': {'command-line': 'info registers'}},
+                          {'execute': 'cont'}])[1].get('return', '')
+            pc, pr = re.search(r'\bpc=0x([0-9a-f]+)', r), re.search(r'\bpr=0x([0-9a-f]+)', r)
+            if pc and pr:
+                seen[pc.group(1), pr.group(1)] += 1
+            time.sleep(0.02)
+        total = sum(seen.values())
+        return '\n'.join(['%d samples, the most frequent:' % total] + ['%5.1f %%  pc=%s  pr=%s' % (100 * c / total, pc, pr) for (pc, pr), c in seen.most_common(12)])
+
+    def gdbserver(self, port: str) -> str:
+        """open (or with "off" close) QEMU's gdb stub on this machine only"""
+        if port != 'off' and not (port.isdigit() and 1024 <= int(port) < 65536):
+            return 'ERR gdb PORT|off'
+        arg = 'none' if port == 'off' else 'tcp:127.0.0.1:' + port
+        r = self.qmp([{'execute': 'human-monitor-command', 'arguments': {'command-line': 'gdbserver ' + arg}}])[0]
+        return r.get('return', '').strip() or 'ERR ' + str(r.get('error'))
 
     def usb_device(self, action: str, ident: str) -> str:
         """plug a real USB device (vid:pid) into the running guest, or pull it"""

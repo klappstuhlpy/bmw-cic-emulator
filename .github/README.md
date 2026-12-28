@@ -7,8 +7,8 @@ and look inside it, all from one window.
 It works on the emulator only. **Nothing here talks to a car.**
 
 This is a fork of [isaacrivas10/bmw-cic-emulator](https://github.com/isaacrivas10/bmw-cic-emulator). The emulator itself
-is upstream's work; see [the upstream README](../README.md). This fork adds the Workbench and two small changes so the
-emulator also runs on Linux (and therefore in Windows' WSL).
+is upstream's work; see [the upstream README](../README.md). This fork adds the Workbench, the changes that let the
+emulator run on Linux (and therefore in Windows' WSL), and a few emulator fixes (see the end of this page).
 
 ## Words used here
 
@@ -46,7 +46,8 @@ appears too; it can be watched and stopped from here but only started from where
 
 ### Screen and controls
 The CIC's screen is at the top and keeps its own shape when you resize the window. Below it are the controls, with the
-keyboard key written under each button.
+keyboard key written under each button. Buttons that cannot work in the unit's
+current state are greyed out; controls work once the unit is **ready**.
 
 | Control | Key | What it does |
 |---|---|---|
@@ -56,10 +57,23 @@ keyboard key written under each button.
 | ● long | `Esc` | long press of the knob |
 | MENU, BACK, OPTION, RADIO, CD, NAV, TEL | `1` to `7` | the buttons around the knob |
 | hold BACK | `Backspace` or `Delete` | BACK held long |
+| voice, phone | `V`, `P` | the steering wheel buttons |
+| ★ 1 to ★ 8 | `F1` to `F8` | the favourite buttons; right click holds one 3 s (stores) |
+| mouse wheel on the screen | | turns the knob |
+
+Start / restart is `Ctrl+R`, stop `Ctrl+Shift+R`, **Screenshot** (saved to `Pictures\CIC Workbench`) `Ctrl+S`.
+Right click gives the long form: MENU, BACK and the other hard buttons are held 2 s, a turn button turns 5 steps.
+A USB stick given to a running unit behaves as in the car: the app puts the car's own stick software (from the profile's flash) into the unit, which mounts the stick and runs its `copie_scr.sh` (an installer's menu appears after about half a minute; steer it with the iDrive knob). A reboot drops that software; it is put back automatically.
+
+While a unit boots and its screen is still black, the app shows the car's own boot picture, read at run time from the profile's flash (never stored in the repo or on the PC); without one, a drawn wordmark. The volume fader at the right is at 0 dB in the middle; above it the sound is amplified (clipped at full scale), double-click returns to 0 dB.
+**Coding…** shows what the running unit is coded to (read only, read once in the background when the unit is ready;
+**Refresh** reads again), **SSH, FTP…** its ports and the commands to connect
+(ssh needs the app platform). The bar at the bottom shows the uptime and how often the screen changes.
+The `⋯` menu has copy screen, reset, unplug phone, **Start all** and **Stop all**. In **Files…** you can drop files onto the window to upload them.
 
 If the keys do nothing, a text field has the keyboard: click the CIC screen.
 
-### Status line and buttons at the bottom
+### State and buttons at the top
 
 | State | Meaning |
 |---|---|
@@ -76,17 +90,22 @@ If the keys do nothing, a text field has the keyboard: click the CIC screen.
 - If the emulator fails to start, the status line shows the last lines of its output.
 
 ### USB…
-Gives a USB device of this PC to the unit, for example a Bluetooth/Wi-Fi dongle for a real phone, and gives it back.
+Gives a USB device of this PC to the unit, for example a Bluetooth/Wi-Fi dongle or a USB stick, and gives it back.
+The list shows each device's name (drives with letter, label and size) and where it is now.
 Needs [usbipd-win](https://github.com/dorssel/usbipd-win) 4 or newer. The first time, Windows asks for administrator
-rights to share the device. Keyboards, mice, storage devices and hubs are refused. While a device is with the unit,
-Windows cannot use it: **Return to Windows** when you are done. The unit takes the device at its next start.
+rights to share the device. Keyboards, mice and hubs are refused. A drive is allowed with a warning: the unit, and any
+installer it runs from the stick, can write to it. While a device is with the unit, Windows cannot use it:
+**Return to Windows** when you are done. A running unit gets the device at once, a stopped one at its next start.
 
 ### Logs
 Open **Logs** to follow, live:
 - `console`: everything the unit prints on its console
 - `build`: the output of your task buttons
 - `apps`: the app supervisor's log (with apps switched on)
+- `emulator`: what `cic run` prints; `mtp`: the MOST messages; `aa` (with apps): the Android Auto service
 - your own guest log files, if you list them in the settings
+
+**Time** shows when each line reached the app; **Copy**, **Save…** and **Clear** act on the log on show.
 
 Type in **Filter** to show only matching lines. Logs are only read while the panel is open.
 
@@ -114,6 +133,9 @@ including key files.
 - the running processes
 
 Free disk space is not shown: the unit has no tool for it.
+
+**Debug** shows where the unit's processor spends its time (useful when it hangs), and opens or closes QEMU's gdb stub
+on `127.0.0.1:1234`. The same from a terminal: `cic ctl where`, `cic ctl gdb 1234|off`.
 
 ### Routes
 A route is a recorded series of key presses, useful for getting back to the screen you are working on.
@@ -160,7 +182,10 @@ The agent uses only what upstream already offers, so upstream updates keep worki
 
 `main` mirrors upstream. The Workbench lives on `workbench`, the default branch. The script updates `main`, merges it into
 `workbench` and runs the tests. Outside `workbench/` and `.github/`, this fork also changes a few emulator files: Linux
-support, and [a real USB device and CarPlay's picture](../README.md#a-real-usb-device-and-carplays-picture).
+support, [a real USB device and CarPlay's picture](../README.md#a-real-usb-device-and-carplays-picture), USB plug and pull
+while running, the debug commands, two drawing fixes (the display driver honours the plane mask on fills without blend;
+QEMU patch 0040 keeps a faded fill from turning the screen see-through) and `qemu/build.sh` on paths with spaces.
+Rebuild after updating: `cic qemu build` and `cic image build`.
 
 ## Firmware and license
 

@@ -22,7 +22,9 @@ public sealed class VolumeStrip : DockPanel
     public VolumeStrip()
     {
         Width = 90;
-        var mute = new ToggleButton { Content = "Mute", Focusable = false, Margin = new Thickness(12, 4, 12, 0), Padding = new Thickness(0, 4, 0, 4) };
+        var mute = new ToggleButton { Content = "Mute", Focusable = false, Width = 78, MinHeight = 36, FontSize = 14, Margin = new Thickness(0, 6, 0, 2),
+            HorizontalAlignment = HorizontalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Center,
+            BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x8A)), ToolTip = "silence the unit's sound on this PC" };
         mute.Click += (_, _) => _meter.Muted = mute.IsChecked == true;
         var values = new UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 0) };
         var gain = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, Foreground = new SolidColorBrush(Color.FromRgb(0x4A, 0xA8, 0xFF)) };
@@ -34,7 +36,7 @@ public sealed class VolumeStrip : DockPanel
         Children.Add(mute);
         Children.Add(values);
         Children.Add(_meter);
-        ToolTip = "the unit's sound on this PC";
+        _meter.ToolTip = "the unit's sound on this PC: drag or scroll the fader (middle = as sent, above = louder, double-click = back to 0 dB); the bars show the level";
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         timer.Tick += (_, _) =>
         {
@@ -88,25 +90,35 @@ public sealed class VolumeStrip : DockPanel
         int left = 0, right = 0;
         for (var i = 0; i + 1 < s.Length; i += 2)
         {
-            s[i] = (short)(s[i] * gain);
-            s[i + 1] = (short)(s[i + 1] * gain);
+            // above 0 dB a loud sample would wrap around: it is clipped instead
+            s[i] = (short)Math.Clamp(s[i] * gain, short.MinValue, short.MaxValue);
+            s[i + 1] = (short)Math.Clamp(s[i + 1] * gain, short.MinValue, short.MaxValue);
             left = Math.Max(left, Math.Abs((int)s[i]));
             right = Math.Max(right, Math.Abs((int)s[i + 1]));
         }
         return (left / 32768.0, right / 32768.0);
     }
 
+    public static bool SelfTest()
+    {
+        var pcm = MemoryMarshal.AsBytes<short>(new short[] { 30000, -30000 }).ToArray();
+        Scale(pcm, Math.Pow(10, 12 / 20.0));
+        var s = MemoryMarshal.Cast<byte, short>(pcm);
+        return s[0] == short.MaxValue && s[1] == short.MinValue
+            && Meter.Db(0) == 12 && Meter.Db(0.5) == 0 && double.IsNegativeInfinity(Meter.Db(1));
+    }
+
     /// <summary>Fader with its scale, two level bars with peak hold, their scale.</summary>
     private sealed class Meter : FrameworkElement
     {
-        private const double Floor = -60, Fall = 24 /* dB/s */, Top = 22;
-        private static readonly double[] Marks = [0, -3, -6, -9, -12, -15, -18, -21, -24, -30, -39];      // then -∞, evenly spaced
+        private const double Floor = -60, Fall = 24 /* dB/s */, Top = 22, Bottom = 10;    // room for the last labels
+        private static readonly double[] Marks = [12, 9, 6, 3, 0, -6, -12, -24];      // then -∞, evenly spaced: 0 dB in the middle
         private static readonly Brush Text = new SolidColorBrush(Color.FromRgb(0xB0, 0xB0, 0xB0));
         private static readonly Brush Well = new SolidColorBrush(Color.FromRgb(0x0C, 0x0C, 0x0C));
         private readonly double[] _level = [Floor, Floor], _hold = [Floor, Floor];
         private readonly long[] _held = new long[2];
         private readonly double[] _fed = new double[2];       // highest peaks since the last tick (audio thread)
-        private double _position;                             // of the fader, 0 = top
+        private double _position = 0.5;                       // of the fader, 0 = top; starts at 0 dB
         private long _last = Environment.TickCount64;
 
         public bool Muted;
@@ -114,9 +126,9 @@ public sealed class VolumeStrip : DockPanel
         public double Gain => Muted || double.IsNegativeInfinity(FaderDb) ? 0 : Math.Pow(10, FaderDb / 20);
         public double PeakDb => Math.Max(_hold[0], _hold[1]) is var p && p > Floor ? p : double.NegativeInfinity;
 
-        public static string Show(double db) => double.IsNegativeInfinity(db) ? "-∞" : db.ToString("0.0", CultureInfo.InvariantCulture);
+        public static string Show(double db) => double.IsNegativeInfinity(db) ? "-∞" : (db > 0.05 ? "+" : "") + db.ToString("0.0", CultureInfo.InvariantCulture);
 
-        private static double Db(double position)
+        internal static double Db(double position)
         {
             if (position >= 0.999) return double.NegativeInfinity;
             var at = position * Marks.Length;
@@ -135,6 +147,7 @@ public sealed class VolumeStrip : DockPanel
             var now = Environment.TickCount64;
             var fall = Fall * (now - _last) / 1000.0;
             _last = now;
+            var before = (_level[0], _level[1], _hold[0], _hold[1]);
             for (var i = 0; i < 2; i++)
             {
                 double peak;
@@ -143,23 +156,33 @@ public sealed class VolumeStrip : DockPanel
                 _level[i] = Math.Max(db, _level[i] - fall);
                 if (_level[i] >= _hold[i] || now - _held[i] > 1500) { _hold[i] = _level[i]; _held[i] = now; }
             }
+            if (before != (_level[0], _level[1], _hold[0], _hold[1])) InvalidateVisual();      // silence costs nothing
+        }
+
+        protected override void OnMouseDown(MouseButtonEventArgs e)
+        {
+            if (e.ClickCount == 2) { _position = 0.5; InvalidateVisual(); return; }
+            CaptureMouse();
+            Drag(e);
+        }
+        protected override void OnMouseMove(MouseEventArgs e) { if (IsMouseCaptured) Drag(e); }
+        protected override void OnMouseUp(MouseButtonEventArgs e) => ReleaseMouseCapture();
+        protected override void OnMouseWheel(MouseWheelEventArgs e)
+        {
+            _position = Math.Clamp(_position - e.Delta / 120 * 0.02, 0, 1);
             InvalidateVisual();
         }
 
-        protected override void OnMouseDown(MouseButtonEventArgs e) { CaptureMouse(); Drag(e); }
-        protected override void OnMouseMove(MouseEventArgs e) { if (IsMouseCaptured) Drag(e); }
-        protected override void OnMouseUp(MouseButtonEventArgs e) => ReleaseMouseCapture();
-        protected override void OnMouseWheel(MouseWheelEventArgs e) => _position = Math.Clamp(_position - e.Delta / 120 * 0.02, 0, 1);
-
         private void Drag(MouseEventArgs e)
         {
-            var height = ActualHeight - Top - 8;
+            var height = ActualHeight - Top - Bottom;
             if (height > 0) _position = Math.Clamp((e.GetPosition(this).Y - Top) / height, 0, 1);
+            InvalidateVisual();
         }
 
         protected override void OnRender(DrawingContext g)
         {
-            var height = ActualHeight - Top - 8;
+            var height = ActualHeight - Top - Bottom;
             if (height <= 0) return;
             g.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));      // the mouse hits everywhere
             var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
@@ -169,11 +192,12 @@ public sealed class VolumeStrip : DockPanel
                 g.DrawText(t, new Point(rightAligned ? x - t.Width : x, y - t.Height / 2));
             }
             Label("dB", 22, 8, true);
-            for (var i = 0; i <= Marks.Length; i++)
+            var step = height / Marks.Length < 14 ? 2 : 1;     // a short strip: every other number, 0 dB stays
+            for (var i = 0; i <= Marks.Length; i += step)
             {
                 var y = Top + height * i / Marks.Length;
-                Label(i < Marks.Length ? Marks[i].ToString(CultureInfo.InvariantCulture) : "-∞", 22, y, true);
-                g.DrawRectangle(Text, null, new Rect(24, y, 3, 1));
+                Label(i < Marks.Length ? (Marks[i] > 0 ? "+" : "") + Marks[i].ToString(CultureInfo.InvariantCulture) : "-∞", 22, y, true);
+                g.DrawRectangle(Text, null, new Rect(24, y, i < Marks.Length && Marks[i] == 0 ? 9 : 3, 1));    // 0 dB stands out
             }
             g.DrawRectangle(Well, null, new Rect(33, Top, 3, height));
             var handle = new Rect(28, Top + height * _position - 11, 13, 22);
@@ -193,7 +217,7 @@ public sealed class VolumeStrip : DockPanel
                 g.DrawRectangle(colours, null, new Rect(x, Y(_level[i]), 9, Top + height - Y(_level[i])));
                 if (_hold[i] > Floor) g.DrawRectangle(colours, null, new Rect(x, Y(_hold[i]), 9, 2));
             }
-            for (var db = 0; db >= -54; db -= 6)
+            for (var db = 0; db >= -54; db -= height / 10 < 14 ? 12 : 6)
             {
                 g.DrawRectangle(Text, null, new Rect(66, Y(db), 3, 1));
                 Label(db.ToString(CultureInfo.InvariantCulture), 71, Y(db), false);

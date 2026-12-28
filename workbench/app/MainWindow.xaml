@@ -1,67 +1,152 @@
 <Window x:Class="Workbench.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="CIC Workbench" Width="1360" Height="600" MinWidth="1000" MinHeight="480" WindowStartupLocation="CenterScreen"
-        Background="#1E1E1E" Foreground="#E8E8E8" xmlns:local="clr-namespace:Workbench">
+        Title="CIC Workbench" Width="1340" Height="830" MinWidth="1060" MinHeight="600" WindowStartupLocation="CenterScreen"
+        Background="#202020" xmlns:local="clr-namespace:Workbench">
     <Window.Resources>
-        <Style TargetType="Button">
-            <!-- not focusable: the keyboard always drives the CIC -->
+        <!-- not focusable: the keyboard always drives the CIC -->
+        <Style TargetType="Button" BasedOn="{StaticResource AppButton}">
             <Setter Property="Focusable" Value="False"/>
-            <Setter Property="Padding" Value="12,5"/>
-            <Setter Property="Margin" Value="3"/>
         </Style>
     </Window.Resources>
     <DockPanel Margin="10">
-        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-            <!-- status on its own line: squeezed beside the buttons it wraps letter by letter and stretches them -->
-            <TextBlock x:Name="StatusText" DockPanel.Dock="Top" TextWrapping="Wrap" Text="starting the agent in WSL…"/>
-            <WrapPanel HorizontalAlignment="Right">
-                <StackPanel x:Name="TaskButtons" Orientation="Horizontal" Margin="0,0,8,0"/>
-                <Button x:Name="FilesButton" Content="Files…" Click="OnFiles" IsEnabled="False"/>
-                <Button x:Name="ToolsButton" Content="Shell, health…" Click="OnTools" IsEnabled="False" Margin="3,3,24,3"/>
-                <ComboBox x:Name="UnitBox" Width="120" Margin="3" VerticalContentAlignment="Center" Focusable="False"
-                          SelectionChanged="OnUnit" ToolTip="which unit the window shows and drives; ● = running"/>
-                <Button x:Name="StartAllButton" Content="Start all" Click="OnStartAll"/>
-                <Button x:Name="StopAllButton" Content="Stop all" Click="OnStopAll" Margin="3,3,24,3"/>
-                <Button x:Name="UsbButton" Content="USB..." Click="OnUsb" Margin="3,3,24,3"
-                        ToolTip="give a USB device of this PC to the unit, or return it to Windows"/>
-                <Button x:Name="RestartButton" Content="Restart" Click="OnRestart" IsEnabled="False"/>
-                <Button x:Name="StartButton" Content="Start" Click="OnStart" IsEnabled="False"/>
-                <Button x:Name="StopButton" Content="Stop" Click="OnStop" IsEnabled="False"/>
+        <!-- top: which unit, how it is doing, what can be done with it -->
+        <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal">
+                <ComboBox x:Name="UnitBox" Width="120" Focusable="False" VerticalAlignment="Center" SelectionChanged="OnUnit"
+                          ToolTip="which unit the window shows and drives; ● = running"/>
+                <!-- a fixed width: a longer state must not push the buttons into a second row -->
+                <Border Style="{StaticResource Card}" Margin="8,0" Padding="10,4" Width="136" VerticalAlignment="Center">
+                    <StackPanel>
+                        <DockPanel>
+                            <Ellipse x:Name="StateDot" Width="10" Height="10" Fill="Gray" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="StatusText" TextTrimming="CharacterEllipsis" Text="starting the agent in WSL…" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <ProgressBar x:Name="Progress" Height="3" Margin="0,3,0,0" IsIndeterminate="True" Visibility="Hidden"/>
+                    </StackPanel>
+                </Border>
+                <Button x:Name="StartButton" Content="▶ Start" Click="OnStart" Background="#1E6F3A" IsEnabled="False" ToolTip="start the unit (Ctrl+R)"/>
+                <Button x:Name="StopButton" Content="■ Stop" Click="OnStop" Background="#7A2A2A" IsEnabled="False" ToolTip="write the unit's files to disk and stop it (Ctrl+Shift+R)"/>
+                <Button x:Name="RestartButton" Content="⟳ Restart" Click="OnRestart" IsEnabled="False" ToolTip="stop, then start (Ctrl+R on a running unit)"/>
+            </StackPanel>
+            <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
+                <Button x:Name="FilesButton" Content="Files…" Click="OnFiles" IsEnabled="False" ToolTip="browse, edit and upload the unit's files (drag and drop)"/>
+                <Button x:Name="ToolsButton" Content="Shell, health…" Click="OnTools" IsEnabled="False" ToolTip="run a guest command, see resets, memory and processes, debug a hang"/>
+                <Button x:Name="UsbButton" Content="USB…" Click="OnUsb" ToolTip="give a USB device of this PC to the unit, or return it to Windows"/>
+                <Button x:Name="CodingButton" Content="Coding…" Click="OnCoding" IsEnabled="False" ToolTip="what the running unit is coded to (read only)"/>
+                <Button x:Name="ConnectButton" Content="SSH, FTP…" Click="OnConnect" IsEnabled="False" ToolTip="the unit's ssh, ftp and telnet ports on this PC"/>
+                <Button x:Name="ShotButton" Content="Screenshot" Click="OnShot" IsEnabled="False" ToolTip="save the unit's screen to Pictures (Ctrl+S)"/>
+                <Button x:Name="MoreButton" Content="⋯" Click="OnMore" ToolTip="more: copy the screen, reset the unit, all units">
+                    <Button.ContextMenu>
+                        <ContextMenu Placement="Bottom">
+                            <MenuItem x:Name="CopyItem" Header="Copy screen" InputGestureText="Ctrl+C" Click="OnCopyScreen" ToolTip="put the unit's screen on the clipboard"/>
+                            <MenuItem x:Name="ResetItem" Header="Reset unit (reboot)…" Click="OnReset" ToolTip="IOC reset, like the car's reboot; disks keep their state. Much slower than Restart (about 7 minutes)"/>
+                            <MenuItem x:Name="PhoneItem" Header="Unplug the Android Auto phone" Click="OnPhoneOut" ToolTip="drops the phone connection like pulling the USB cable (apps only)"/>
+                            <Separator/>
+                            <MenuItem x:Name="StartAllItem" Header="Start all units…" Click="OnStartAll" ToolTip="every unit of ~/cic-var that is not running"/>
+                            <MenuItem x:Name="StopAllItem" Header="Stop all units…" Click="OnStopAll" ToolTip="every running unit; one that cannot write its files is left running"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
             </WrapPanel>
-        </DockPanel>
-        <Expander x:Name="LogPanel" DockPanel.Dock="Bottom" Header="Logs" Foreground="#E8E8E8" Focusable="False" Margin="0,8,0,0">
-            <DockPanel Height="240">
-                <DockPanel DockPanel.Dock="Top" Margin="0,4">
+        </Grid>
+        <Border x:Name="Banner" DockPanel.Dock="Top" CornerRadius="6" Padding="10,2" Margin="0,0,0,8" Visibility="Collapsed">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="✕" Click="OnDismiss" VerticalAlignment="Top" ToolTip="close this message"/>
+                <TextBox x:Name="BannerText" IsReadOnly="True" BorderThickness="0" Background="Transparent" TextWrapping="Wrap"
+                         MaxHeight="90" VerticalScrollBarVisibility="Auto" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Margin="0,8,0,0" Padding="10,3">
+            <DockPanel>
+                <TextBlock x:Name="ScreenStats" DockPanel.Dock="Right" Opacity="0.75" FontFamily="Consolas" Text="screen: —"
+                           ToolTip="pictures that changed per second, time one fetch takes, time since the last change (a still menu sends no new picture)"/>
+                <TextBlock x:Name="Uptime" Opacity="0.75" FontFamily="Consolas" Text="uptime —" ToolTip="time since the unit was started"/>
+                <TextBlock x:Name="Extra" Opacity="0.75" Margin="16,0" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
+        <Expander x:Name="LogPanel" DockPanel.Dock="Bottom" Header="Logs" Focusable="False" Margin="0,8,0,0">
+            <DockPanel Height="260">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
                     <StackPanel x:Name="LogSources" DockPanel.Dock="Left" Orientation="Horizontal"/>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <CheckBox x:Name="LogTimes" Content="Time" IsChecked="True" MinWidth="0" Focusable="False" Margin="8,0" Click="OnLogOption"
+                                  ToolTip="show when each line reached the Workbench (lines older than the first read have none)"/>
+                        <CheckBox x:Name="LogFollow" Content="Follow" IsChecked="True" MinWidth="0" Focusable="False" Margin="8,0" Click="OnLogOption"
+                                  ToolTip="keep the newest line in view"/>
+                        <Button Content="Copy" Click="OnLogCopy" ToolTip="copy what is shown (or the selection) to the clipboard"/>
+                        <Button Content="Save…" Click="OnLogSave" ToolTip="save what is shown to a file"/>
+                        <Button Content="Clear" Click="OnLogClear" ToolTip="empty this log in the window; the unit's log stays"/>
+                    </StackPanel>
                     <TextBlock DockPanel.Dock="Left" Text="Filter:" VerticalAlignment="Center" Margin="16,0,6,0"/>
-                    <TextBox x:Name="LogFilter" TextChanged="OnFilter" VerticalContentAlignment="Center"/>
+                    <TextBox x:Name="LogFilter" TextChanged="OnFilter" VerticalContentAlignment="Center" ToolTip="show only lines containing this text"/>
                 </DockPanel>
-                <TextBox x:Name="LogText" IsReadOnly="True" FontFamily="Consolas" Background="#111111" Foreground="#DDDDDD"
-                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+                <TextBox x:Name="LogText" IsReadOnly="True" FontFamily="Consolas" Background="#111111" AcceptsReturn="True"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
             </DockPanel>
         </Expander>
-        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Center" Margin="0,8,0,0">
-            <GroupBox Header="Knob" Foreground="#E8E8E8" BorderBrush="#555555" Padding="4" Margin="0,0,8,0">
-                <StackPanel x:Name="KnobButtons" Orientation="Horizontal"/>
-            </GroupBox>
-            <GroupBox Header="Buttons" Foreground="#E8E8E8" BorderBrush="#555555" Padding="4" Margin="0,0,8,0">
-                <StackPanel x:Name="CarButtons" Orientation="Horizontal"/>
-            </GroupBox>
-            <GroupBox Header="Routes" Foreground="#E8E8E8" BorderBrush="#555555" Padding="4">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Top">
-                    <ComboBox x:Name="RouteName" IsEditable="True" Width="110" Margin="3" VerticalContentAlignment="Center"
-                              ToolTip="type a name and record, or pick a route and play it"/>
-                    <Button x:Name="RecordButton" Content="● Record" Click="OnRecord"/>
-                    <Button x:Name="PlayButton" Content="▶ Play" Click="OnPlay"/>
+        <!-- one row, scrolled sideways in a narrow window: a second row would take the screen's height -->
+        <ScrollViewer DockPanel.Dock="Bottom" Margin="0,8,0,0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="Controls" Orientation="Horizontal" HorizontalAlignment="Center">
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="iDrive knob (mouse wheel on the screen turns it)"/>
+                    <UniformGrid x:Name="KnobButtons" Columns="3" Width="270"/>
                 </StackPanel>
-            </GroupBox>
-        </WrapPanel>
-        <!-- docked after the rows below, so it is exactly as high as the screen -->
+            </Border>
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Buttons"/>
+                    <UniformGrid x:Name="CarButtons" Columns="3" Width="270"/>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Steering wheel and favourites"/>
+                    <UniformGrid x:Name="WheelButtons" Columns="4" Width="300"/>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+                <StackPanel Width="190">
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Routes (recorded key presses)"/>
+                    <ComboBox x:Name="RouteName" IsEditable="True" Margin="3" HorizontalAlignment="Stretch" ToolTip="type a name and record, or pick a route and play it"/>
+                    <UniformGrid Columns="2">
+                        <Button x:Name="RecordButton" Content="● Record" HorizontalAlignment="Stretch" Click="OnRecord" IsEnabled="False" ToolTip="record the key presses under the name above; press again to save"/>
+                        <Button x:Name="PlayButton" Content="▶ Play" HorizontalAlignment="Stretch" Click="OnPlay" IsEnabled="False" ToolTip="replay the chosen route with its pauses; press again to stop"/>
+                    </UniformGrid>
+                </StackPanel>
+            </Border>
+            <Border x:Name="TaskCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                <StackPanel Width="130">
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Tasks (log: build)"/>
+                    <StackPanel x:Name="TaskButtons"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+        </ScrollViewer>
+        <!-- docked after the rows above and below, so it is exactly as high as the screen -->
         <local:VolumeStrip x:Name="Volume" DockPanel.Dock="Right" Margin="10,0,0,0"/>
         <!-- the window is sized to the booted screen's shape (FitScreen); black fills beside a boot frame of another size -->
-        <Border x:Name="ScreenHost" Background="Black" SizeChanged="OnScreenResized" MouseDown="OnScreenClick">
-            <Image x:Name="Screen" Stretch="Uniform"/>
+        <Border x:Name="ScreenHost" Background="Black" CornerRadius="6" SizeChanged="OnScreenResized" MouseDown="OnScreenClick" MouseWheel="OnScreenWheel">
+            <Grid>
+                <Image x:Name="Screen" Stretch="Uniform"/>
+                <!-- only while the unit boots and its screen is still black: the car's own boot picture (from the imported flash),
+                     without one our drawn wordmark -->
+                <Grid x:Name="Splash" Background="Black" Visibility="Collapsed">
+                    <Image x:Name="SplashImage" Stretch="Uniform"/>
+                    <TextBlock x:Name="SplashMark" Text="B M W" FontSize="76" FontWeight="Light" Foreground="#F2F2F2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,18">
+                        <ProgressBar Width="280" Margin="0,0,0,8" IsIndeterminate="True"/>
+                        <TextBlock x:Name="SplashText" Opacity="0.7" FontSize="14" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                </Grid>
+                <TextBlock x:Name="ScreenHint" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,24" Opacity="0.7" FontSize="16"
+                           Background="#B0000000" Padding="10,4" TextWrapping="Wrap"/>
+            </Grid>
         </Border>
     </DockPanel>
 </Window>

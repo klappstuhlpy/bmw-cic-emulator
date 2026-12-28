@@ -1,10 +1,13 @@
 """The unit's files for the app, over the emulated FTP server.  Rules: keys and password files are never read or
 changed; flash writes need the app's confirmation; every change keeps the old file in CIC_VAR/workbench-backup."""
+import ast
 import base64
 import ftplib
 import io
 import os
 import re
+import struct
+import subprocess
 import sys
 import time
 
@@ -76,6 +79,71 @@ def put(ftp, path, data):
         ftp.storbinary('STOR ' + path, io.BytesIO(data))
 
 
+CODING_DIR = '/dev/eeprom/Coding/Cod_Master'
+CODING_BLOCKS = ('HMI', 'ExBox', 'Audio_System', 'Telefon_Telematik_Online', 'System_Adjustment', 'APIX')
+
+
+def features(listing, blocks):
+    """the coding features out of `mkcoding_v.py --list` (BLOCK BYTE MASK NAME [(value, alias)...]) with their value in `blocks`"""
+    out = []
+    for line in listing.splitlines():
+        m = re.fullmatch(r'(\w+) (\d+) (0x[0-9a-f]+) (\S+) (\[.*\])', line)
+        if not m:
+            continue
+        block, byte, mask = m.group(1), int(m.group(2)), int(m.group(3), 16)
+        data = blocks.get(block)
+        if data is None or byte >= len(data) or not mask:
+            continue
+        value = (data[byte] & mask) // (mask & -mask)
+        names = {int(v, 16): alias for v, alias in ast.literal_eval(m.group(5))}
+        alias = names.get(value, '?')
+        out.append({'block': block, 'byte': byte, 'mask': mask, 'name': m.group(4), 'value': value, 'alias': 'aktiv' if alias == '-' else alias})
+    return out
+
+
+def car_files(profile, names):
+    """files of the car's boot images in this profile's imported flash, {path: bytes} (gitignored material, BMW's: only ever
+    read here, never kept in the tree).  Two image file systems: the compressed boot one and the plain second one."""
+    path = os.path.join(paths.profile_data(profile), 'flash', 'fs0p2.img')
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', profile) or not os.path.isfile(path):
+        raise Refused(404, 'no car flash imported for this profile')
+    sys.path.append(os.path.join(paths.EMULATOR, 'image'))
+    import ifsinfo
+    found = {}
+    try:
+        with open(path, 'rb') as f:
+            raw = f.read()
+        head = ifsinfo.parse_startup_header(raw)
+        second = re.search(rb'\xff{16}(imagefs)', raw)
+        images = [ifsinfo.make_uncompressed(raw, head)[head['startup_size']:]] + ([raw[second.start(1):]] if second else [])
+        for image in images:
+            for e in ifsinfo.parse_imagefs(image)[1]:
+                if e.get('path') in names and e['type'] == 'file':
+                    found.setdefault(e['path'], image[e['offset']:e['offset'] + e['fsize']])
+    except (ValueError, KeyError, IndexError, struct.error) as err:
+        raise Refused(404, 'the boot image of this profile cannot be read: %s' % err)
+    return found
+
+
+def splash(profile):
+    """the car's own boot picture; the wide one is the 1280x480 display's"""
+    found = car_files(profile, ('etc/splash_wide.png', 'etc/splash.png'))
+    picture = found.get('etc/splash_wide.png') or found.get('etc/splash.png')
+    if not picture:
+        raise Refused(404, 'no splash picture in the boot image')
+    return picture
+
+
+def feature_table(profile):
+    """the feature list of this profile's HmiMain, '' when it cannot be read"""
+    try:
+        p = subprocess.run([sys.executable, '-B', os.path.join(paths.FW_TOOLS, 'mkcoding_v.py'), os.devnull, '--list'], capture_output=True,
+                           text=True, errors='replace', timeout=60, env=dict(os.environ, CIC_PROFILE=profile))
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+    return p.stdout if p.returncode == 0 else ''
+
+
 class Files:
     def __init__(self, open_ftp, sh):
         self.open_ftp, self.sh = open_ftp, sh               # sh(command) -> output of the guest shell
@@ -113,6 +181,15 @@ class Files:
         except UnicodeDecodeError:
             text = None
         return {'text': text, 'data': base64.b64encode(data).decode()}
+
+    def coding(self, profile):
+        """read only: what the running unit's coding store holds, named after its HmiMain's table"""
+        def get(ftp):
+            return {name: stage.get(ftp, '%s/%s' % (CODING_DIR, name)) for name in CODING_BLOCKS}
+        blocks = {k: v for k, v in self._with_ftp(get).items() if v is not None}
+        if not blocks:
+            raise Refused(409, 'the unit has no readable coding under ' + CODING_DIR)
+        return {'profile': profile, 'features': features(feature_table(profile), blocks), 'raw': {k: v.hex() for k, v in blocks.items()}}
 
     def write(self, body):
         try:

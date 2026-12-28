@@ -11,6 +11,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import paths
@@ -18,7 +19,8 @@ from cic import control
 from cic.keys import KEY_NAMES
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from files import Files, Refused  # noqa: E402
+from files import Files, Refused, splash as files_splash  # noqa: E402
+import stick  # noqa: E402
 
 
 TAIL = 65536            # how much of a log the first read takes
@@ -45,6 +47,9 @@ class Agent:
         self.proc = None                                  # the `cic run` we started, until its socket appears
         self.lock = threading.Lock()                      # one start/stop at a time
         self.logs_files = {}                              # name -> guest path, from the command line only
+        self.stick_ready, self.given = False, set()       # USB devices given to the unit: stick.py runs the car's software for them
+        self.stick_lock, self.stick_at, self.stick_error = threading.Lock(), 0, ''
+
         self.tasks, self.task = {}, None                  # name -> shell command (command line only); (name, process)
 
     def client(self):
@@ -124,20 +129,90 @@ class Agent:
             run = json.loads(self.send('status', 30))
             s['hmi_ready'] = bool(run.get('hmi_ready'))
             s['state'] = 'running'
+            if run.get('apps'):
+                s['apps'] = True
+            up = self.uptime()
+            if up is not None:
+                s['uptime'] = up
             port = (run.get('aa') or {}).get('audio_port')
             if port:
                 s['audio'] = port                          # audiosink.py: the unit's sound, for the app
+            if not s['hmi_ready']:
+                self.stick_ready = False                   # (re)booting: what was in RAM is gone
+            elif self.given and not self.stick_ready and time.time() > self.stick_at:
+                self.stick_at = time.time() + 20           # a failed try (network still coming up) is repeated
+                threading.Thread(target=self.stick_start, daemon=True).start()
+            if self.stick_error:
+                s['note'] = self.stick_error
         except (Refused, ValueError) as e:
-            if self.proc and code is None:
+            session = not (isinstance(e, Refused) and isinstance(e.__context__, SystemExit))
+            if self.proc and code is None and not session:
                 s['state'] = 'starting'
-            elif not (isinstance(e, Refused) and isinstance(e.__context__, SystemExit)):
-                s['state'] = 'hung'                        # there is a session, it does not answer
+            elif session:
+                s['state'] = 'hung'                        # there is a session, it does not answer: can be stopped
             elif code:
                 s['error'] = self.log_tail()
         if self.task:
             done = self.task[1].poll()
             s['task'] = {'name': self.task[0], 'state': 'running' if done is None else 'ok' if done == 0 else 'failed'}
         return s
+
+    def stick_start(self):
+        """'' or why the unit cannot run a stick"""
+        with self.stick_lock:
+            try:
+                if not self.stick_ready:
+                    if stick.setup(self.unit_meta().get('profile') or paths.DEFAULT_PROFILE, self.sh, self.open_ftp):
+                        stick.replug(sorted(self.given), lambda line: self.send(line, 30), time.sleep)
+                self.stick_ready, self.stick_error = True, ''
+            except Exception as e:                           # FTP, the console, the flash: whatever it is, it is shown
+                self.stick_error = 'USB stick: %s (its menu will not appear)' % e
+            return self.stick_error
+
+    def unit_meta(self):
+        try:
+            with open(os.path.join(paths.VAR, 'units', self.unit, 'unit.json')) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def uptime(self):
+        """seconds since the unit's session began (unit.json), None for a unit without its own disks"""
+        start = self.unit_meta().get('session_start')
+        return max(int(time.time() - start), 0) if isinstance(start, (int, float)) else None
+
+    def connect(self, body):
+        """the running unit's ports on 127.0.0.1.  Never the password: it stays in target.env"""
+        try:
+            run = json.loads(self.send('status', 30))
+        except ValueError:
+            raise Refused(503, 'the emulator does not answer')
+        ports = run.get('ports') or {}
+        env_file, env = os.path.join(paths.VAR, 'units', self.unit, 'target.env'), {}
+        try:
+            with open(env_file) as f:
+                env = dict(l.rstrip('\n').split('=', 1) for l in f if '=' in l and not l.startswith(('#', 'CIC_PASS')))
+        except OSError:
+            env_file = ''
+        ssh = ''
+        if run.get('apps') and env.get('CIC_SSH_KEY') and ports.get('ssh'):
+            ssh = 'ssh -i %s -o IdentitiesOnly=yes -o UserKnownHostsFile=%s -p %d root@127.0.0.1' % (env['CIC_SSH_KEY'], env.get('CIC_KNOWN_HOSTS'), ports['ssh'])
+        return {'ports': ports, 'ssh': ssh, 'env': env_file}
+
+    def coding(self, files, body):
+        return files.coding(self.unit_meta().get('profile') or paths.DEFAULT_PROFILE)
+
+    def splash(self):
+        return files_splash(self.unit_meta().get('profile') or paths.DEFAULT_PROFILE)
+
+    def reset(self, body):
+        """IOC reset: the unit reboots, its disks keep their state.  The server answers only when the menu is back"""
+        self.press('reset')
+
+    def phone_out(self, body):
+        r = self.send('aa disconnect', 30)
+        if r.startswith('ERR'):
+            raise Refused(409, r[4:])
 
     def log_tail(self):
         try:
@@ -183,6 +258,9 @@ class Agent:
         build = os.path.join(paths.VAR, 'workbench-task.log')
         if os.path.exists(build):
             out['build'] = local_new(build, seen('build'))
+        emulator = os.path.join(paths.VAR, 'workbench-run.log')            # what `cic run` prints, when we started it
+        if os.path.exists(emulator):
+            out['emulator'] = local_new(emulator, seen('emulator'))
         if self.logs_files and 'console' in out and self.status()['hmi_ready']:      # FTP retries for 20 s while booting
             try:
                 ftp = self.open_ftp()
@@ -223,14 +301,32 @@ class Agent:
                 self.proc = subprocess.Popen(self.start_cmd, cwd=self.run_dir, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                              env=dict(os.environ, PYTHONPATH=os.path.join(self.run_dir, 'emulator'), **({'CIC_USB': usb} if usb else {})),
                                              start_new_session=True)
+            self.given, self.stick_ready, self.stick_error, self.stick_at = set(usb.split(',') if usb else []), False, '', 0
+
+    def debug(self, body):
+        what = body.get('what')
+        if what not in ('where', 'gdb 1234', 'gdb off'):
+            raise Refused(400, 'what: where, gdb 1234 or gdb off')
+        r = self.send(what, 90)
+        if r.startswith('ERR'):
+            raise Refused(409, r[4:])
+        return {'output': r}
 
     def usb(self, body):
         action, ident = body.get('action'), body.get('id')
         if action not in ('add', 'del') or not (isinstance(ident, str) and re.fullmatch('[0-9a-f]{4}:[0-9a-f]{4}', ident)):
             raise Refused(400, 'usb: action add or del, id vid:pid in hex')
+        if action == 'add':
+            try:                                             # before the device: its insertion is what starts the stick
+                run = json.loads(self.send('status', 30))
+            except ValueError:
+                run = {}
+            if run.get('hmi_ready'):
+                self.stick_start()                           # a failure does not stop the device: status() says why
         r = self.send('usb %s %s' % (action, ident), 30)
         if r.startswith('ERR'):
             raise Refused(409, r[4:])
+        (self.given.add if action == 'add' else self.given.discard)(ident)
 
     def stop(self, body):
         """sync first: an emulator stopped with unwritten guest data truncates files"""
@@ -252,6 +348,15 @@ class Agent:
         if not isinstance(secs, (int, float)) or not 0 < secs <= 10:
             raise Refused(400, 'secs: 0 to 10')
         self.press('hold %s %s' % (_name(body), secs))
+
+    def button(self, body):
+        """steering wheel and favourite buttons: held `secs`, so like a key answered before the server is done"""
+        name, secs = body.get('name'), body.get('secs', 0.2)
+        if not (isinstance(name, str) and re.fullmatch('voice|phone|fav[1-8]', name)):
+            raise Refused(400, 'name: voice, phone or fav1..fav8')
+        if not isinstance(secs, (int, float)) or not 0 < secs <= 10:
+            raise Refused(400, 'secs: 0 to 10')
+        self.press('button %s %s' % (name, secs))
 
     def rot(self, body):
         n = body.get('n')
@@ -302,8 +407,8 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None, ho
     agent.logs_files = dict(logs_files or {})
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
-    gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/usb': agent.usb, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
+    gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen, '/splash': agent.splash}
+    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):
@@ -364,8 +469,10 @@ def main():
     a.add_argument('--task', action='append', default=[], metavar='NAME=COMMAND', help='a shell command the app can start')
     o = a.parse_args()
     logs = dict(l.split('=', 1) for l in o.log)
+    logs.setdefault('mtp', '/dev/shmem/mtp.log')            # the MOST messages between the HMI and our fakes
     if o.apps:
         logs.setdefault('apps', '/mnt/hbuser/cicapps/log/cicsup.log')
+        logs.setdefault('aa', '/mnt/hbuser/cicapps/apps/aa/logs/naad.log')
     cmd = [sys.executable, '-m', 'cic', 'run', o.unit, '--profile', o.profile, '--headless'] + (['--enable-apps'] if o.apps else [])
     token = secrets.token_hex(16)
     server = make_server(o.unit, token, cmd, os.path.abspath(os.path.expanduser(o.run_dir)), logs, dict(t.split('=', 1) for t in o.task),

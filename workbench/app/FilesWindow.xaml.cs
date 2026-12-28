@@ -18,17 +18,31 @@ public partial class FilesWindow : Window
     }
 
     private readonly Agent _agent;
+    private bool _busy;                 // one action at a time
     private string _dir = "/mnt/hbdebug";
     private string? _file;              // the file in the editor
     private byte[] _data = [];
     private string? _text;              // its text as loaded; null for a binary file
 
-    public FilesWindow(Agent agent)
+    public FilesWindow(Agent? agent)                    // null: only rendered (--screenshot)
     {
         InitializeComponent();
-        _agent = agent;
-        Loaded += async (_, _) => await List(_dir);
+        _agent = agent!;
         Closing += (_, e) => e.Cancel = !MayDiscard();
+        PreviewDragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        PreviewDrop += OnDrop;
+        if (agent == null) return;
+        Title += " — " + agent.Settings.Unit;
+        Loaded += async (_, _) => await Guard(() => List(_dir));
+    }
+
+    private async Task Guard(Func<Task> act)
+    {
+        if (_busy) return;
+        _busy = true;
+        Cursor = Cursors.AppStarting;
+        try { await act(); }
+        finally { _busy = false; Cursor = null; }
     }
 
     private static string Join(string dir, string name) => dir.TrimEnd('/') + "/" + name;
@@ -99,18 +113,19 @@ public partial class FilesWindow : Window
         else await Open(Join(_dir, item.Name));
     }
 
-    private async void OnOpen(object sender, MouseButtonEventArgs e) => await OpenSelected();
-    private async void OnEntryKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) await OpenSelected(); }
-    private async void OnGo(object sender, RoutedEventArgs e) => await List(PathBox.Text.Trim());
-    private async void OnPathKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) await List(PathBox.Text.Trim()); }
+    private async void OnOpen(object sender, MouseButtonEventArgs e) => await Guard(OpenSelected);
+    private async void OnEntryKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) await Guard(OpenSelected); }
+    private async void OnGo(object sender, RoutedEventArgs e) => await Guard(() => List(PathBox.Text.Trim()));
+    private async void OnPathKey(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) await Guard(() => List(PathBox.Text.Trim())); }
+    private async void OnUp(object sender, RoutedEventArgs e) => await Guard(() => List(ParentDir(_dir)));
 
-    private async void OnUp(object sender, RoutedEventArgs e)
+    private static string ParentDir(string dir)
     {
-        var cut = _dir.LastIndexOf('/');
-        await List(cut > 0 ? _dir[..cut] : "/");
+        var cut = dir.LastIndexOf('/');
+        return cut > 0 ? dir[..cut] : "/";
     }
 
-    private async void OnSave(object sender, RoutedEventArgs e)
+    private async void OnSave(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
         if (_file == null || _text == null) return;
         // the CIC wants the line endings the file had; the editor adds Windows ones
@@ -120,11 +135,11 @@ public partial class FilesWindow : Window
         _text = text;
         _data = bytes;
         Message.Text = $"saved {bytes.Length:N0} bytes to {_file}";
-    }
+    });
 
     private void OnDownload(object sender, RoutedEventArgs e)
     {
-        var dialog = new SaveFileDialog { FileName = _file![(_file.LastIndexOf('/') + 1)..] };
+        var dialog = new SaveFileDialog { FileName = _file![(_file!.LastIndexOf('/') + 1)..] };
         if (dialog.ShowDialog(this) != true) return;
         try { File.WriteAllBytes(dialog.FileName, _data); Message.Text = "saved to " + dialog.FileName; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message.Text = ex.Message; }
@@ -132,26 +147,50 @@ public partial class FilesWindow : Window
 
     private async void OnUpload(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog();
-        if (dialog.ShowDialog(this) != true) return;
-        byte[] bytes;
-        try { bytes = File.ReadAllBytes(dialog.FileName); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message.Text = ex.Message; return; }
-        var target = Join(_dir, Path.GetFileName(dialog.FileName));
-        if (bytes.Length > 16 * 1024 * 1024) { Message.Text = "larger than 16 MB"; return; }
-        if (Entries.Items.Cast<Item>().Any(i => target == Join(_dir, i.Name))
-            && MessageBox.Show(this, $"Replace {target}?", Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-        if (await Ask("write", target, Convert.ToBase64String(bytes)) == null) return;
-        await List(_dir);
-        Message.Text = $"uploaded {bytes.Length:N0} bytes to {target}";
+        var dialog = new OpenFileDialog { Multiselect = true };
+        if (dialog.ShowDialog(this) == true) await Guard(() => Upload(dialog.FileNames));
     }
 
-    private async void OnDelete(object sender, RoutedEventArgs e)
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files) await Guard(() => Upload(files));
+    }
+
+    /// <summary>Into the folder on show, one after the other; the first failure stops.</summary>
+    private async Task Upload(string[] files)
+    {
+        var done = 0;
+        var skipped = new List<string>();
+        foreach (var file in files)
+        {
+            var name = Path.GetFileName(file);
+            byte[] bytes;
+            try
+            {
+                // ponytail: files only; folders need a mkdir in the agent
+                if (Directory.Exists(file)) { skipped.Add(name + " (a folder)"); continue; }
+                if (new FileInfo(file).Length > 16 * 1024 * 1024) { skipped.Add(name + " (larger than 16 MB)"); continue; }
+                bytes = await File.ReadAllBytesAsync(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { skipped.Add($"{name} ({ex.Message})"); continue; }
+            var target = Join(_dir, name);
+            if (Entries.Items.Cast<Item>().Any(i => i.Name == name)
+                && MessageBox.Show(this, $"Replace {target}?", Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) continue;
+            if (await Ask("write", target, Convert.ToBase64String(bytes)) == null) { skipped.Add($"{name}: {Message.Text}"); break; }
+            done++;
+            if (target == _file && !Changed) Clear();              // the editor showed the old one
+        }
+        if (files.Length > 0) await List(_dir);
+        Message.Text = $"uploaded {done} file(s) to {_dir}" + (skipped.Count > 0 ? "; not uploaded: " + string.Join(", ", skipped) : "");
+    }
+
+    private async void OnDelete(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
         var path = _file!;
         if (await Ask("delete", path) == null) return;
         Clear();
         await List(_dir);
         Message.Text = "deleted " + path;
-    }
+    });
 }

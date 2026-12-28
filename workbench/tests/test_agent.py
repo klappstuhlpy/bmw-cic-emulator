@@ -16,6 +16,7 @@ import paths  # noqa: E402
 from cic import control  # noqa: E402
 
 import cic_agent  # noqa: E402
+import files  # noqa: E402
 
 PNG = b'\x89PNG\r\n\x1a\nfake'
 
@@ -25,6 +26,9 @@ class FakeGuest:
 
     def __init__(self, png):
         self.sent, self.cmds, self.png, self.sh_fails, self.answers = [], [], png, False, {}
+
+    def type(self, cmd):
+        self.__dict__.setdefault('typed', []).append(cmd)
 
     def write_key_bytes(self, b):
         self.sent.append(b)
@@ -156,6 +160,30 @@ class AgentTest(unittest.TestCase):
         time.sleep(1.5)
         self.assertEqual(len(self.session.guest.sent), 3 + 2)        # nothing lost: 3 detents, key down and up
 
+    def test_wheel_and_favourite_buttons(self):
+        self.unit()
+        self.assertEqual(self.call('/button', {'name': 'fav3', 'secs': 0.1})[0], 200)
+        time.sleep(1.5)                                          # the server types them with pauses
+        self.assertEqual(len(self.session.guest.typed), 4)       # finger on it, pressed, released, finger off
+        for bad in ({'name': 'fav9'}, {'name': 'voice\nquit'}, {'name': 'voice', 'secs': 60}):
+            self.assertEqual(self.call('/button', bad)[0], 400)
+
+    def test_coding_values_follow_byte_and_mask(self):
+        listing = "HMI 1 0x38 REMOTE_HMI [('0x1', '-'), ('0x0', 'nicht_aktiv')]\nnoise\nHMI 9 0x1 PAST_THE_END [('0x1', '-')]"
+        got = files.features(listing, {'HMI': bytes([0, 0x08])})
+        self.assertEqual([(f['name'], f['value'], f['alias']) for f in got], [('REMOTE_HMI', 1, 'aktiv')])
+
+    def test_connect_never_gives_the_password(self):
+        self.unit()
+        self.session.status = lambda ready: {'hmi_ready': ready, 'ports': {'ssh': 52022}, 'apps': True}
+        d = os.path.join(self.dir, 'units', 't')
+        os.makedirs(d)
+        with open(os.path.join(d, 'target.env'), 'w') as f:
+            f.write('CIC_PASS=hunter2\nCIC_SSH_KEY=/k\nCIC_KNOWN_HOSTS=/h\n')
+        code, r = self.call('/connect', {})
+        self.assertEqual((code, r['ssh'].split()[0]), (200, 'ssh'))
+        self.assertNotIn('hunter2', json.dumps(r))
+
     def test_bad_input_is_400_and_nothing_is_sent(self):
         self.unit()
         for path, body in (('/key', {'name': 'x\nquit'}), ('/key', {}), ('/rot', {'n': 21}), ('/rot', {'n': 0}),
@@ -260,6 +288,39 @@ class AgentTest(unittest.TestCase):
         self.unit()
         self.assertEqual(self.call('/start', {})[0], 409)
 
+
+
+class StickTest(unittest.TestCase):
+    """the USB stick software of the car is pushed into the unit once"""
+
+    def test_setup_pushes_once(self):
+        stored, ran = [], []
+
+        class Ftp:
+            def storbinary(self, cmd, f):
+                stored.append(cmd.split('/')[-1])
+
+            def close(self):
+                pass
+
+        def sh(cmd, up=False):
+            ran.append(cmd)
+            if cmd.startswith('['):
+                return 'MEDIA-YES' if up else ''
+            return 'USB-STICK-UP'
+
+        with mock.patch.object(cic_agent.stick, 'car_files', lambda profile, names: {n: b'x' for n in names}):
+            self.assertTrue(cic_agent.stick.setup('p', sh, Ftp))
+            self.assertEqual(len(stored), len(cic_agent.stick.CAR) + 1)
+            self.assertEqual(ran[-1], 'ksh /dev/shmem/usbstick.sh </dev/null')
+            del stored[:]
+            self.assertFalse(cic_agent.stick.setup('p', lambda c: sh(c, True), Ftp))
+            sent = []
+            cic_agent.stick.replug(['aaaa:0001'], sent.append, lambda s: sent.append('pause'))
+            self.assertEqual(sent, ['usb del aaaa:0001', 'pause', 'usb add aaaa:0001'])
+            self.assertEqual(stored, [])
+            with self.assertRaises(cic_agent.Refused):
+                cic_agent.stick.setup('p', lambda c: '', Ftp)
 
 
 class ShellHealthTest(unittest.TestCase):

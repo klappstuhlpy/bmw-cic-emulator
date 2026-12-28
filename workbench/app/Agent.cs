@@ -70,7 +70,9 @@ public sealed class Agent : IDisposable
         }
 
         var agent = new Agent(Process.Start(start)!, s) { Var = var };
-        var line = await agent._process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(90));
+        string? line;
+        try { line = await agent._process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(90)); }
+        catch (TimeoutException) { agent.Dispose(); throw; }          // not left running
         if (line == null || !line.StartsWith('{'))
         {
             await Task.Delay(500);      // let stderr arrive
@@ -94,6 +96,9 @@ public sealed class Agent : IDisposable
     }
 
     public async Task<byte[]> Screen() => await (await Check(await _http.GetAsync("/screen"))).Content.ReadAsByteArrayAsync();
+
+    /// <summary>The car's boot picture (PNG) from the profile's imported flash; an error when there is none.</summary>
+    public async Task<byte[]> Splash() => await (await Check(await _http.GetAsync("/splash"))).Content.ReadAsByteArrayAsync();
 
     public async Task<JsonElement> Status() =>
         JsonDocument.Parse(await (await Check(await _http.GetAsync("/status"))).Content.ReadAsStringAsync()).RootElement;
