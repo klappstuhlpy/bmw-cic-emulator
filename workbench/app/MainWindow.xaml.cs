@@ -61,6 +61,7 @@ public partial class MainWindow : Window
         _preview = preview;
         InitializeComponent();
         Volume.Turned += OnVolumeTurned;
+        Volume.Muting += OnVolumeMuting;
         AddButtons();
         RouteName.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => UpdateUi()));
         RouteName.SelectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateUi);
@@ -816,6 +817,14 @@ public partial class MainWindow : Window
         if (_agent is not { Alive: true } agent || !CanDrive) return;
         try { await agent.Post("/volume", new { n }); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Notify(e.Message); }
+    }
+
+    private async void OnVolumeMuting(bool mute)
+    {
+        if (_agent is not { Alive: true } agent || !CanDrive) return;
+        // refused while the unit's memory stand-in is off: mute then stays a matter of this PC
+        try { await agent.Post("/volume", new { mute }); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ObjectDisposedException) { }
     }
 
     private async Task Send(KeyMap.Entry entry)

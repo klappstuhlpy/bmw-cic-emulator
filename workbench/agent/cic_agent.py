@@ -359,6 +359,9 @@ class Agent:
         self.press('button %s %s' % (name, secs))
 
     def volume(self, body):
+        if isinstance(body.get('mute'), bool):
+            self.press('volume mute%d' % body['mute'])
+            return
         n = body.get('n')
         if not isinstance(n, int) or not 0 < abs(n) <= 20:
             raise Refused(400, 'n: 1 to 20 steps, negative is quieter')

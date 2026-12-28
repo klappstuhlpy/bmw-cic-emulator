@@ -22,13 +22,16 @@ public sealed class VolumeStrip : DockPanel
     /// <summary>The fader or the wheel turned by this many knob steps (+ louder): the unit gets them as its volume knob.</summary>
     public event Action<int>? Turned;
 
+    /// <summary>Mute toggled (the unit's memory stand-in for a volume popup follows it, if it is on).</summary>
+    public event Action<bool>? Muting;
+
     public VolumeStrip()
     {
         Width = 90;
         var mute = new ToggleButton { Content = "Mute", Focusable = false, Width = 78, MinHeight = 36, FontSize = 14, Margin = new Thickness(0, 6, 0, 2),
             HorizontalAlignment = HorizontalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Center,
             BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x8A)), ToolTip = "silence the unit's sound on this PC" };
-        mute.Click += (_, _) => _meter.Muted = mute.IsChecked == true;
+        mute.Click += (_, _) => Muting?.Invoke(_meter.Muted = mute.IsChecked == true);
         var values = new UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 0) };
         var gain = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center, Foreground = new SolidColorBrush(Color.FromRgb(0x4A, 0xA8, 0xFF)) };
         var peak = new TextBlock { HorizontalAlignment = HorizontalAlignment.Center };

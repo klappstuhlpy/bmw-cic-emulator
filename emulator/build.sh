@@ -24,7 +24,7 @@ bin "$GUEST_FAKES/mtp" fake-mtp mtp-client
 bin "$GUEST_FAKES/ch4" fake-ch4
 bin "$GUEST_FAKES/otf" fake-otf
 bin "$GUEST_FAKES/eeprom" fake-eeprom
-bin "$GUEST_FAKES/root" fake-root vctl
+bin "$GUEST_FAKES/root" fake-root vctl CicHighEceUsaRoot popup-reader
 bin "$GUEST_FAKES/dspipc" fake-dspipc
 bin "$GUEST_FAKES/moip" fake-moip moip-relay
 bin "$GUEST_UNIT" unit-trip

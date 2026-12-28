@@ -3,6 +3,7 @@
 Server (inside `cic run`): a unix socket, one command per line, reply lines ended by a line '.'.  Commands:
   key NAME..            tap keys (enter, BACK, MENU, OPTION, RADIO, CD, NAV, TEL, up/right/down/left, quit = BACK held long)
   hold NAME SECS        hold a key               rot N             knob detents (+ clockwise, - counter-clockwise)
+  rootvol on|off [SW]   memory stand-in for a volume popup (SW M12051A|M12162A), then `volume N|mute` moves it
   volume N [wheel]      volume knob (or the steering wheel's volume buttons), + louder; only the message to the HMI: in the emulator no
                         program changes a volume
   button NAME [SECS]    a button that reaches the HMI over MOST: voice, phone (steering wheel), fav1..fav8 (favourites; 3 s stores)
@@ -108,6 +109,13 @@ class Server:
             return 'ok'
         if cmd == 'volume':
             n, *wheel = arg.split()
+            if n in ('mute', 'mute0', 'mute1'):      # the knob press: on the car it is not a message HmiMain takes, only the stand-in follows
+                if not self.rootvol:
+                    return 'ERR volume mute: only the memory stand-in follows it (cic ctl rootvol on)'
+                self.type('echo %s >> /dev/shmem/rootvol' % n)
+                return 'ok'
+            if self.rootvol:
+                self.type('echo %+d >> /dev/shmem/rootvol' % int(n))
             self._inject(volume_steps(int(n), wheel == ['wheel']))
             return 'ok'
         if cmd == 'shot':
@@ -119,6 +127,8 @@ class Server:
             return p[:-4] + '.png' if p else 'ERR'
         if cmd == 'where':
             return g.where()
+        if cmd == 'rootvol':
+            return self._rootvol(arg.split())
         if cmd == 'gdb':
             return g.gdbserver(arg)
         if cmd == 'usb':
@@ -202,6 +212,26 @@ class Server:
             time.sleep(0.3)
         return 'ERR no console line with %r within %s s' % (pat, secs)
 
+    rootvol = ''      # software version the memory stand-in was started for, '' = off
+
+    def _rootvol(self, args):
+        """start or stop the stand-in for the main process's memory (guest/fakes/root/fake-rootvol.c); prints what a popup needs"""
+        what, *sw = args or ['on']
+        sw = sw[0] if sw else 'M12162A'
+        if what not in ('on', 'off') or sw not in ROOT_SW:
+            return 'ERR rootvol on|off [%s]' % '|'.join(ROOT_SW)
+        if self.rootvol:
+            self.type('echo quit >> /dev/shmem/rootvol')
+            self.rootvol = ''
+            time.sleep(1)
+        if what == 'off':
+            return 'ok'
+        args = ' '.join('%x' % v for v in ROOT_SW[sw])
+        self.type('/usr/bin/CicHighEceUsaRoot %s > /dev/shmem/rootvol.log 2>&1 &' % args)
+        self.rootvol = sw
+        time.sleep(1)
+        return 'ok %s: popup-reader %s' % (sw, args)
+
     def _inject(self, steps):
         for line, wait in steps:
             self.type('echo "%s" >> /dev/shmem/inj' % line)
@@ -251,6 +281,13 @@ def volume_steps(n: int, wheel: bool = False) -> list[tuple[str, float]]:
         for i in range(0, abs(n), 4):
             steps += [(most(0x15, 0x0C, 0xC01, [d, min(4, abs(n) - i)]), 0.05), (most(0x15, 0x0C, 0xC01, [0, 0]), 0.05)]
     return steps
+
+
+# software version of the main process -> what a volume popup checks: ELF header u32 at 0x08040084 (text size) and 0x0804009c (data
+# address), class pointer of the volume object and of the sound object.  M12051A: as a popup's author reports for an F10.  M12162A:
+# read from the CicHighEceUsaRoot of an F25 with HMI B1107-501-1123S (same four values; both pointers are class tables there).
+ROOT_SW = {'M12051A': (0x466444, 0x84a7444, 0x83f346c, 0x842fb80),
+           'M12162A': (0x466444, 0x84a7444, 0x83f346c, 0x842fb80)}
 
 
 def socket_path(name: str) -> str:

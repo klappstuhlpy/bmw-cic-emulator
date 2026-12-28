@@ -108,11 +108,18 @@ def rot(ctx: typer.Context, n: Annotated[int, typer.Argument(help='detents: + cl
     _ctl(ctx, 'rot %d' % n)
 
 
-@ctl_app.command()
-def volume(ctx: typer.Context, n: Annotated[int, typer.Argument(help='steps: + louder, - quieter')],
+@ctl_app.command(context_settings={'ignore_unknown_options': True})    # -3 is a number here, not an option
+def volume(ctx: typer.Context, n: Annotated[str, typer.Argument(help='steps (+ louder, - quieter), or mute, mute0, mute1 (with rootvol on)')],
            wheel: Annotated[bool, typer.Option('--wheel', help="the steering wheel's buttons, not the knob")] = False):
     """Turn the volume knob: the HMI gets the car's message (no program here changes a volume)."""
-    _ctl(ctx, 'volume %d%s' % (n, ' wheel' if wheel else ''))
+    _ctl(ctx, 'volume %s%s' % (n, ' wheel' if wheel else ''))
+
+
+@ctl_app.command()
+def rootvol(ctx: typer.Context, what: Annotated[str, typer.Argument(help='on or off')] = 'on',
+            sw: Annotated[str, typer.Argument(help='M12162A (F25, HMI 1123S) or M12051A')] = 'M12162A'):
+    """Memory stand-in for a volume popup (a process named CicHighEceUsaRoot): tests its reading and drawing, not the car."""
+    _ctl(ctx, 'rootvol %s %s' % (what, sw))
 
 
 @ctl_app.command()

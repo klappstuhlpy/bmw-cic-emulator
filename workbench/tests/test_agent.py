@@ -98,6 +98,7 @@ class AgentTest(unittest.TestCase):
         if ready:
             srv.ready.set()
         self.addCleanup(srv.close)
+        return srv
 
     def call(self, path, body=None, token='secret'):
         req = urllib.request.Request('http://127.0.0.1:%d%s' % (self.http.server_port, path),
@@ -177,6 +178,18 @@ class AgentTest(unittest.TestCase):
                                 ['0C', '01', '0C', '00', '01', '02'], ['0C', '01', '0C', '00', '00', '00']])
         for bad in ({'n': 0}, {'n': 21}, {'n': '1'}):
             self.assertEqual(self.call('/volume', bad)[0], 400)
+
+    def test_volume_stand_in(self):
+        srv = self.unit()
+        self.assertNotEqual(self.call('/volume', {'mute': True})[0], 200)      # off: nothing follows mute
+        self.assertEqual(getattr(self.session.guest, 'typed', []), [])
+        self.assertIn('popup-reader 466444', srv.run('rootvol on'))
+        self.assertEqual(self.call('/volume', {'mute': True})[0], 200)
+        self.assertEqual(self.call('/volume', {'n': -3})[0], 200)
+        typed = ''.join(self.session.guest.typed)
+        self.assertIn('/usr/bin/CicHighEceUsaRoot 466444 84a7444 83f346c 842fb80', typed)
+        self.assertIn('echo mute1 >> /dev/shmem/rootvol', typed)
+        self.assertIn('echo -3 >> /dev/shmem/rootvol', typed)
 
     def test_coding_values_follow_byte_and_mask(self):
         listing = "HMI 1 0x38 REMOTE_HMI [('0x1', '-'), ('0x0', 'nicht_aktiv')]\nnoise\nHMI 9 0x1 PAST_THE_END [('0x1', '-')]"

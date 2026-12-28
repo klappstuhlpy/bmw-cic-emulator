@@ -16,6 +16,10 @@ L=libproject_qnxapp_collect_srvlayermanager_client.so
 $X-as -little -o stub.o stub.s; $X-ld -EL -shared -soname $L -o $L stub.o
 $X-gcc -m4 -O2 -std=gnu99 -Wall -o fake-root ../fake-root.c ./$L -L$QNX_TARGET/shle/lib -L$QNX_TARGET/shle/usr/lib
 $X-gcc -m4 -O2 -std=gnu99 -Wall -o vctl ../vctl.c ./$L -L$QNX_TARGET/shle/lib -L$QNX_TARGET/shle/usr/lib
-$X-strip fake-root vctl
-ls -l fake-root vctl
+# linked above 0x08040000: it maps its own page there, with the header words of the main process of the car
+$X-ld --verbose | sed -n "/^===/,/^===/{/^===/d;p}" | sed "s/0x08040000/0x08100000/g" > hi.ld
+$X-gcc -m4 -O2 -std=gnu99 -Wall -Wl,-T,hi.ld -o CicHighEceUsaRoot ../fake-rootvol.c
+$X-gcc -m4 -O2 -std=gnu99 -Wall -o popup-reader ../popup-reader.c
+$X-strip fake-root vctl CicHighEceUsaRoot popup-reader
+ls -l fake-root vctl CicHighEceUsaRoot popup-reader
 '
