@@ -6,7 +6,7 @@ Server (inside `cic run`): a unix socket, one command per line, reply lines ende
   button NAME [SECS]    a button that reaches the HMI over MOST: voice, phone (steering wheel), fav1..fav8 (favourites; 3 s stores)
   shot [NAME]           screenshot, replies the .png path (the .ppm lies beside it)
   wait-quiet [SECS]     until the screen stops changing, replies the .png path
-  where                 what the CPU is running (samples);  gdb PORT|off  QEMU's gdb stub on 127.0.0.1
+  where                 what the CPU is running (samples);  gdb on|off  QEMU's gdb stub on a private unix socket
   usb add|del VID:PID   plug a real USB device of the host (in WSL/Linux) into the guest, or pull it
   sh CMD                guest shell command on the serial console, replies its output;  sh-nowait CMD  types it without waiting
   logs console|mtp|aa|apps [N]  last N lines            console-size / console-from OFFSET     the console history by byte offset

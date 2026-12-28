@@ -174,13 +174,18 @@ class Qemu:
         total = sum(seen.values())
         return '\n'.join(['%d samples, the most frequent:' % total] + ['%5.1f %%  pc=%s  pr=%s' % (100 * c / total, pc, pr) for (pc, pr), c in seen.most_common(12)])
 
-    def gdbserver(self, port: str) -> str:
-        """open (or with "off" close) QEMU's gdb stub on this machine only"""
-        if port != 'off' and not (port.isdigit() and 1024 <= int(port) < 65536):
-            return 'ERR gdb PORT|off'
-        arg = 'none' if port == 'off' else 'tcp:127.0.0.1:' + port
+    def gdbserver(self, what: str) -> str:
+        """open (or with "off" close) QEMU's gdb stub.  A unix socket in the run's private (0700) directory: the stub has no login, a TCP
+        port would give every user and program of this machine the guest's memory"""
+        if what not in ('on', 'off'):
+            return 'ERR gdb on|off'
+        path = os.path.join(self.work, 'gdb.sock')
+        arg = 'none' if what == 'off' else 'unix:%s,server=on,wait=off' % path
         r = self.qmp([{'execute': 'human-monitor-command', 'arguments': {'command-line': 'gdbserver ' + arg}}])[0]
-        return r.get('return', '').strip() or 'ERR ' + str(r.get('error'))
+        out = r.get('return', '').strip()
+        if not out:
+            return 'ERR ' + str(r.get('error'))
+        return out if what == 'off' else '%s\nconnect in the same Linux/macOS: target remote %s' % (out, path)
 
     def usb_device(self, action: str, ident: str) -> str:
         """plug a real USB device (vid:pid) into the running guest, or pull it"""
