@@ -245,11 +245,6 @@ public partial class MainWindow : Window
         if (_agent != null || _preview) StatusText.Text = alive ? text : "agent ended";
         StatusText.ToolTip = alive ? text : "the agent ended: restart the Workbench";
         List<string> extra = [];
-        if (alive && _state == "running" && _uptime is { } began)
-        {
-            var up = TimeSpan.FromMilliseconds(Environment.TickCount64 - began);
-            extra.Add($"up {(int)up.TotalHours}:{up.Minutes:00}:{up.Seconds:00}");     // moves with the 2 s status poll
-        }
         if (unit != null && _usb.GetValueOrDefault(unit) is { Count: > 0 } ids) extra.Add("USB " + string.Join(" ", ids));
         if (_task != null) extra.Add(_task);
         Extra.Text = string.Join("   |   ", extra);

@@ -249,8 +249,11 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(self.call('/start', {})[0], 409)
 
     def logs(self, offsets):
-        code, r = self.call('/logs', {'offsets': offsets})
-        self.assertEqual(code, 200, r)
+        for _ in range(2):      # guest files are read in the background: the second reply has them
+            if self.http.agent.guest_thread:
+                self.http.agent.guest_thread.join(5)
+            code, r = self.call('/logs', {'offsets': offsets})
+            self.assertEqual(code, 200, r)
         return r['sources']
 
     def test_logs_return_only_what_is_new(self):

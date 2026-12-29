@@ -47,6 +47,7 @@ class Agent:
         self.proc = None                                  # the `cic run` we started, until its socket appears
         self.lock = threading.Lock()                      # one start/stop at a time
         self.logs_files = {}                              # name -> guest path, from the command line only
+        self.guest_logs, self.guest_thread = {}, None     # what the guest files gained, not sent yet; the FTP reader
         self.stick_ready, self.given = False, set()       # USB devices given to the unit: stick.py runs the car's software for them
         self.stick_lock, self.stick_at, self.stick_error = threading.Lock(), 0, ''
 
@@ -253,8 +254,8 @@ class Agent:
         out = {}
         try:
             out['console'] = self.console_new(seen('console'))
-        except Refused:
-            pass                                          # no unit: the build output alone
+        except (Refused, OSError, ValueError):
+            pass                                          # no unit or a busy one: the build output alone
         build = os.path.join(paths.VAR, 'workbench-task.log')
         if os.path.exists(build):
             out['build'] = local_new(build, seen('build'))
@@ -262,16 +263,26 @@ class Agent:
         if os.path.exists(emulator):
             out['emulator'] = local_new(emulator, seen('emulator'))
         if self.logs_files and 'console' in out and self.status()['hmi_ready']:      # FTP retries for 20 s while booting
-            try:
-                ftp = self.open_ftp()
-                try:
-                    for name, path in self.logs_files.items():
-                        out[name] = file_new(ftp, path, seen(name))
-                finally:
-                    ftp.close()
-            except (SystemExit, OSError, EOFError, ftplib.Error):
-                pass                                      # still booting, or no ftpd: the console log alone
+            # FTP can take minutes: it never holds up this reply, its text goes out with a later one
+            while self.guest_logs:
+                name, got = self.guest_logs.popitem()
+                out[name] = got
+            if not (self.guest_thread and self.guest_thread.is_alive()):
+                offsets = {n: out[n]['offset'] if n in out else seen(n) for n in self.logs_files}
+                self.guest_thread = threading.Thread(target=self.read_guest_logs, args=(offsets,), daemon=True)
+                self.guest_thread.start()
         return {'sources': out}
+
+    def read_guest_logs(self, offsets):
+        try:
+            ftp = self.open_ftp()
+            try:
+                for name, path in self.logs_files.items():
+                    self.guest_logs[name] = file_new(ftp, path, offsets[name])
+            finally:
+                ftp.close()
+        except (SystemExit, Refused, OSError, EOFError, ftplib.Error, ValueError):
+            pass                                          # still booting, or no ftpd: the console log alone
 
     def console_new(self, offset):
         size = int(self.send('console-size', 30))
