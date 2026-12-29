@@ -260,7 +260,7 @@ public partial class MainWindow : Window
         try { return Decode(await agent.Splash()); }
         catch (Exception e) when (e is HttpRequestException or NotSupportedException or IOException)
         {
-            return null;                    // no car flash for this profile: the wordmark
+            return null;                    // no car flash for this profile: plain black
         }
     }
 
@@ -271,7 +271,6 @@ public partial class MainWindow : Window
         Splash.Visibility = splash ? Visibility.Visible : Visibility.Collapsed;
         var picture = _agent != null && _splashes.GetValueOrDefault(_agent.Settings.Unit) is { IsCompletedSuccessfully: true } read ? read.Result : _previewSplash;
         SplashImage.Source = picture;
-        SplashMark.Visibility = picture == null ? Visibility.Visible : Visibility.Collapsed;
         SplashText.Text = $"starting the unit  {TimeSpan.FromSeconds(seconds):m\\:ss}";
         ScreenHint.Text = hint;
         ScreenHint.Visibility = hint == "" ? Visibility.Collapsed : Visibility.Visible;

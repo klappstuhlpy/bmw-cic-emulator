@@ -135,10 +135,9 @@
             <Grid>
                 <Image x:Name="Screen" Stretch="Uniform"/>
                 <!-- only while the unit boots and its screen is still black: the car's own boot picture (from the imported flash),
-                     without one our drawn wordmark -->
+                     without one plain black -->
                 <Grid x:Name="Splash" Background="Black" Visibility="Collapsed">
                     <Image x:Name="SplashImage" Stretch="Uniform"/>
-                    <TextBlock x:Name="SplashMark" Text="B M W" FontSize="76" FontWeight="Light" Foreground="#F2F2F2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,18">
                         <ProgressBar Width="280" Margin="0,0,0,8" IsIndeterminate="True"/>
                         <TextBlock x:Name="SplashText" Opacity="0.7" FontSize="14" HorizontalAlignment="Center"/>
