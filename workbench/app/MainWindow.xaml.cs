@@ -219,6 +219,8 @@ public partial class MainWindow : Window
         var idle = alive && doing == null;
         StartButton.IsEnabled = idle && _state == "stopped";
         StopButton.IsEnabled = RestartButton.IsEnabled = idle && _state is "running" or "hung";
+        // only when the unit may be stuck: booting, not answering, or busy with a start or stop
+        KillButton.Visibility = alive && (_state is "starting" or "hung" || _state == "running" && (!_ready || doing != null)) ? Visibility.Visible : Visibility.Collapsed;
         FilesButton.IsEnabled = alive && CanDrive;
         ToolsButton.IsEnabled = alive && _state != "stopped";       // also a unit that hangs in its boot: Debug
         ShotButton.IsEnabled = CopyItem.IsEnabled = _frame.Length > 0;
@@ -633,6 +635,17 @@ public partial class MainWindow : Window
             for (var i = 0; i < 60 && await Running(agent); i++) await Task.Delay(1000);
             await agent.Post("/start", StartBody(agent));
         });
+    }
+
+    // not a Job: it must work while a start or stop is still waiting for the unit
+    private async void OnKill(object sender, RoutedEventArgs e)
+    {
+        var agent = _agent!;
+        var unit = agent.Settings.Unit;
+        if (MessageBox.Show(this, $"Force stop unit {unit}?\n\nThe emulator is killed without writing the unit's files. Files it has not written yet may be lost.",
+            "CIC Workbench", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        try { await agent.Post("/kill"); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Notify($"{unit}: {ex.Message}"); }
     }
 
     /// <summary>False: the user kept the unit running.</summary>

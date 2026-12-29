@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -126,6 +127,20 @@ class AgentTest(unittest.TestCase):
         agent = cic_agent.Agent('t', ['false'], self.dir, os.path.join(self.dir, 'elsewhere'))
         with self.assertRaises(cic_agent.Refused):
             agent.start({})
+
+    def test_kill_ends_a_stuck_unit_and_its_children(self):
+        stuck = ("import signal, subprocess, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                 "p = subprocess.Popen(['sleep', '60']); print(p.pid, flush=True); time.sleep(60)  # cic")
+        p = subprocess.Popen([sys.executable, '-c', stuck], stdout=subprocess.PIPE)
+        self.addCleanup(p.stdout.close)
+        child = int(p.stdout.readline())
+        sock = os.path.join(self.dir, 't-%d.sock' % p.pid)
+        open(sock, 'w').close()
+        self.assertEqual(self.call('/kill', {})[0], 200)
+        p.wait(5)
+        self.assertFalse(cic_agent.alive(child))
+        self.assertFalse(os.path.exists(sock))
+        self.assertEqual(self.call('/kill', {})[0], 409)     # nothing left to stop
 
     def test_missing_token_is_401(self):
         self.unit()

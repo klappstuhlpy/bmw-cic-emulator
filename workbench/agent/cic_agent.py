@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import threading
@@ -39,12 +40,38 @@ def running(var, name):
     return False
 
 
+def alive(pid):
+    """still running: a zombie is not"""
+    try:
+        with open('/proc/%d/stat' % pid) as f:
+            return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+    except OSError:
+        return False
+
+
+def family(pid):
+    """pid and everything it started (QEMU, relays), also what left its process group"""
+    children = {}
+    for stat in glob.glob('/proc/[0-9]*/stat'):
+        try:
+            with open(stat) as f:
+                parent = int(f.read().rsplit(')', 1)[1].split()[1])
+        except OSError:
+            continue
+        children.setdefault(parent, []).append(int(stat.split('/')[2]))
+    found = [pid]
+    for p in found:                                       # grows while it is walked
+        found += children.get(p, [])
+    return found
+
+
 class Agent:
     def __init__(self, unit, start_cmd, run_dir, home=None, more_vars=()):
         self.unit, self.start_cmd, self.run_dir = unit, start_cmd, run_dir
         # home: the var whose units are always listed; more_vars: globs of other var folders, listed while running
         self.home, self.more_vars = home or paths.VAR, more_vars
         self.proc = None                                  # the `cic run` we started, until its socket appears
+        self.kills = 0                                    # force stops so far
         self.lock = threading.Lock()                      # one start/stop at a time
         self.logs_files = {}                              # name -> guest path, from the command line only
         self.guest_logs, self.guest_thread = {}, None     # what the guest files gained, not sent yet; the FTP reader
@@ -342,14 +369,62 @@ class Agent:
     def stop(self, body):
         """sync first: an emulator stopped with unwritten guest data truncates files"""
         with self.lock:
+            kills = self.kills
             if body.get('force') is not True:
                 try:
                     done = self.client().send('sh sync; echo sync-$?', 90)      # a hung guest returns no marker, not an error
                 except OSError:
                     done = ''
                 if 'sync-0' not in done or done.startswith('ERR'):
+                    if self.kills != kills:
+                        return                            # force stopped while we waited
                     raise Refused(409, 'sync failed, the unit was not stopped')
             self.send('quit', 30)
+
+    def session_pids(self):
+        """the unit's emulator processes: who owns its control socket, and the one we started that has none yet"""
+        pids = {self.proc.pid} if self.proc and self.proc.poll() is None else set()
+        for sock in glob.glob(os.path.join(paths.CTL, glob.escape(self.unit) + '-*.sock')):
+            m = re.fullmatch(re.escape(self.unit) + r'-(\d+)\.sock', os.path.basename(sock))
+            try:
+                with open('/proc/%s/cmdline' % m.group(1), 'rb') as f:
+                    if b'cic' in f.read() and alive(int(m.group(1))):      # a stale socket's pid may be anybody's by now
+                        pids.add(int(m.group(1)))
+            except (AttributeError, OSError):
+                pass
+        return pids - {os.getpid()}
+
+    def kill(self, body):
+        """force stop: ends the emulator's processes without asking the guest, so a stuck unit cannot hold it up.  Nothing is synced.
+        No lock: stop() holds it while it waits for the guest"""
+        roots = self.session_pids()
+        if not roots:
+            raise Refused(409, 'the unit is not running')
+        tree = [p for root in roots for p in family(root)]
+
+        def send(pids, sig):
+            for p in pids:
+                try:
+                    os.kill(p, sig)
+                except OSError:
+                    pass
+
+        self.kills += 1
+        send(roots, signal.SIGTERM)                       # `cic run` then stops QEMU and releases the unit itself
+        end = time.time() + 5
+        while time.time() < end and any(map(alive, tree)):
+            time.sleep(0.2)
+        send(filter(alive, tree), signal.SIGKILL)
+        for sock in glob.glob(os.path.join(paths.CTL, glob.escape(self.unit) + '-*.sock')):
+            m = re.fullmatch(re.escape(self.unit) + r'-(\d+)\.sock', os.path.basename(sock))
+            if m and int(m.group(1)) in roots:
+                try:
+                    os.unlink(sock)
+                except OSError:
+                    pass
+        if self.proc:
+            self.proc.wait(5)
+            self.proc = None                              # its exit code is our doing, not a failed start
 
     def key(self, body):
         self.press('key ' + _name(body))
@@ -428,7 +503,7 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None, ho
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
     gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen, '/splash': agent.splash}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
+    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):

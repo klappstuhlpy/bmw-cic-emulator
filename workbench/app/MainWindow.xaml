@@ -32,6 +32,7 @@
                 <Button x:Name="StartButton" Content="▶ Start" Click="OnStart" Background="#1E6F3A" IsEnabled="False" ToolTip="start the unit (Ctrl+R)"/>
                 <Button x:Name="StopButton" Content="■ Stop" Click="OnStop" Background="#7A2A2A" IsEnabled="False" ToolTip="write the unit's files to disk and stop it (Ctrl+Shift+R)"/>
                 <Button x:Name="RestartButton" Content="⟳ Restart" Click="OnRestart" IsEnabled="False" ToolTip="stop, then start (Ctrl+R on a running unit)"/>
+                <Button x:Name="KillButton" Content="✖ Force stop" Click="OnKill" Background="#7A2A2A" Visibility="Collapsed" ToolTip="kill a unit that is stuck; files it has not written yet may be lost"/>
             </StackPanel>
             <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
                 <Button x:Name="FilesButton" Content="Files…" Click="OnFiles" IsEnabled="False" ToolTip="browse, edit and upload the unit's files (drag and drop)"/>
