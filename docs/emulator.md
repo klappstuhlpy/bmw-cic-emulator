@@ -114,6 +114,29 @@ Replaced, because the hardware or the other control units are absent:
   a car). Both record the session and print a report at the end;
   `cic shadow report SESSION` decodes a recorded session again. Notes: `car/tools/mirror/notes/`.
 
+## Boot picture
+
+A normal unit shows no boot picture: the emulator's `layermanager.cfg` has no `splashScreen=` line. (The Workbench lays the picture from
+your imported flash over the screen while a unit boots; the unit does not draw it.) `cic test splash` checks that the car's own
+`layermanager` draws it:
+
+```sh
+CIC_PROFILE=f25 cic image build --profile f25          # once: the test starts from this image's spec
+CIC_PROFILE=f25 cic test splash                        # the picture in your flash
+CIC_PROFILE=f25 CIC_SPLASH_PACK=<pack> cic test splash # a changed one: <pack> holds original.bin and patched.bin (cic-bootscreen)
+```
+
+The test reads the wide picture, `img_codec_png.so` and `img.conf` from `flash/fs0p2.img` at run time (nothing of BMW's is in the tree),
+applies the pack in memory (the flash file is not changed; `original.bin` must match it), builds its own image and cold boots it. It passes
+when a screenshot during the boot differs from the picture in at most 5 % of its lit pixels. The screenshot is
+`var/runs/suite/<time>/splash/run1/shot-boot.png`.
+
+- The PNG codec goes to `/proc/boot`: from `/lib/dll` `libimg` does not find it here (`img_load_file() failed! Error 8`, proven; cause
+  inferred: the directory is not on the emulator's library path).
+- **`layermanager` exits when it cannot load the splash picture** (proven in the emulator): nothing is drawn afterwards. Whether the car
+  does the same is untested; treat a picture it cannot load as "no display".
+- Not covered: booting from the changed flash (boot loader, decompression of the patched image) and writing the flash.
+
 ## Tests
 
 `cic test [NAMES] [--jobs N] [--phone] [--keep] [--mode kill|suspend|idle]`. The boot tests run first and save the snapshots; the other

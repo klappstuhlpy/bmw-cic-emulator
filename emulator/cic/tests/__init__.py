@@ -32,6 +32,7 @@ REGISTRY = {
     'shadow': ('shadow', 'run', 'test'),
     'watchdog': ('watchdog', 'run', 'test'),
     'displayoff': ('displayoff', 'run', 'test'),
+    'splash': ('splash', 'run', 'test'),
     'accept': ('accept', 'run', 'test'),
     'aa-route': ('aa', 'run_route', 'test'),
     'input': ('input', 'run', 'test'),

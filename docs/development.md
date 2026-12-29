@@ -40,6 +40,7 @@ cic test aa --phone           # the phone test (needs an Android phone with the 
 | test | checks |
 |---|---|
 | `boot`, `boot-installer`, `boot-apps` | cold boots of the three configurations: HMI up, input, snapshot saved, watchdog armed; boot-apps: the platform came up, every app declared, settings published without starting anything, sshd answers |
+| `splash` | the car's `layermanager` draws the boot picture (stock, or a changed one with `CIC_SPLASH_PACK`): see [emulator.md](emulator.md#boot-picture) |
 | `accept` | menu, one-row rotation, press, BACK, HmiMain alive |
 | `nav`, `settings`, `displayoff`, `input` | navigation start screen, brightness setting kept, control display off, MOST-path input |
 | `rescue-crash`, `rescue-freeze` | `car/installer/rescue.py` removes a plugin over telnet that kills the HMI while loading, or whose HMI is frozen; then the HMI is back |
