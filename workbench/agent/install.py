@@ -4,9 +4,11 @@ On the car, proc_scriptlauncher XOR-decodes the stick's copie_scr.sh and runs it
 /fs/usb0 and writes its reports there.  Here the folder is copied to the unit's HDD, /fs/usb0 is linked to the copy and the
 decoded script runs from RAM.  A script that restarts the unit really restarts it (features/watchdog.py).  The folder on this
 PC is only read, never written."""
+import ftplib
 import importlib.util
 import io
 import os
+import stat
 import subprocess
 import time
 
@@ -16,6 +18,7 @@ from files import Refused, stage
 
 STICK = '/mnt/hbdebug/wbstick'               # the copy on the unit; ours, replaced by every install
 MAX_BYTES, MAX_FILES = 200 << 20, 2000       # a stick, not somebody's whole drive
+TAIL, REPORT_FILES, REPORT_BYTES = 20000, 20, 100000     # what comes back: a script can write files of any size
 RUN_LIMIT = 15 * 60                          # s: an installer's menu counts down about a minute, then it writes
 
 WRAPPER = '''/mnt/EFS_RO/opt/bin/chmod -R 755 %s
@@ -40,30 +43,68 @@ def linux_path(folder):
     return subprocess.run(['wslpath', '-u', folder], capture_output=True, text=True).stdout.strip()
 
 
+def read_file(root, path, limit):
+    """the bytes of a plain file under `root`, at most limit + 1.  A stick may come from a stranger: a link in it must not carry
+    files of this PC into the unit"""
+    plain(root, path, stat.S_ISREG)
+    with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)), 'rb') as f:
+        return f.read(limit + 1)
+
+
+def plain(root, path, kind):
+    """refuses links (and Windows junctions, which WSL shows as links), devices and anything that leads out of the folder"""
+    if not kind(os.lstat(path).st_mode) or os.path.realpath(path) != os.path.join(root, os.path.relpath(path, root)):
+        raise Refused(400, 'folder: %s is a link or not a plain file or folder' % os.path.relpath(path, root))
+
+
 def read_stick(folder):
-    """(sub folders, {relative path: PC path}, decoded script); Refused when the car would not run this folder"""
+    """(sub folders, {relative path: content}, decoded script); Refused when the car would not run this folder"""
     root = linux_path(folder) if isinstance(folder, str) and folder else ''
     if not os.path.isdir(root):
         raise Refused(400, 'folder: not found (a drive WSL has not mounted? copy the stick to a folder on C:)')
-    script = os.path.join(root, 'copie_scr.sh')
-    if not os.path.isfile(script):
+    root = os.path.realpath(root)
+    if not os.path.lexists(os.path.join(root, 'copie_scr.sh')):
         raise Refused(400, 'no copie_scr.sh in this folder: choose the folder that is the top of the stick')
     dirs, files, total = [], {}, 0
     for base, sub, names in os.walk(root):
         sub[:] = sorted(d for d in sub if d != 'System Volume Information')
         rel = os.path.relpath(base, root).replace(os.sep, '/')
         rel = '' if rel == '.' else rel + '/'
-        dirs += [rel + d for d in sub]
+        for d in sub:
+            plain(root, os.path.join(base, d), stat.S_ISDIR)
+            dirs.append(rel + d)
         for n in sorted(names):
-            files[rel + n] = os.path.join(base, n)
-            total += os.path.getsize(files[rel + n])
-        if total > MAX_BYTES or len(files) > MAX_FILES:
-            raise Refused(400, 'folder: more than %d MB or %d files, this is not a stick' % (MAX_BYTES >> 20, MAX_FILES))
-    with open(script, 'rb') as f:
-        plain = decode(f.read())
-    if not plain.startswith(b'#'):
+            data = read_file(root, os.path.join(base, n), MAX_BYTES - total)
+            files[rel + n] = data
+            total += len(data)
+            if total > MAX_BYTES or len(files) > MAX_FILES:
+                raise Refused(400, 'folder: more than %d MB or %d files, this is not a stick' % (MAX_BYTES >> 20, MAX_FILES))
+    script = decode(files['copie_scr.sh'])
+    if not script.startswith(b'#'):
         raise Refused(400, 'copie_scr.sh is not encoded: the car would not run it (car/usb/encode.py encodes it)')
-    return dirs, files, plain
+    return dirs, files, script
+
+
+class TooLong(Exception):
+    pass
+
+
+def tail(ftp, path, size):
+    """(at most the last TAIL bytes of a guest file, whether the connection is still usable).  Cut during the transfer: a file
+    that is longer than its listing said ends it"""
+    got = bytearray()
+
+    def take(block):
+        got.extend(block)
+        if len(got) > TAIL:
+            raise TooLong
+    try:
+        ftp.retrbinary('RETR ' + path, take, rest=max(size - TAIL, 0) or None)
+    except TooLong:
+        return bytes(got[:TAIL]), False
+    except ftplib.error_perm:
+        pass
+    return bytes(got), True
 
 
 class Install:
@@ -97,10 +138,9 @@ class Install:
         try:
             for d in self.dirs:
                 ftp.mkd('%s/%s' % (STICK, d))
-            for i, (rel, path) in enumerate(self.files.items(), 1):
+            for i, (rel, data) in enumerate(self.files.items(), 1):
                 self.say('copying %d/%d %s' % (i, len(self.files), rel))
-                with open(path, 'rb') as f:
-                    ftp.storbinary('STOR %s/%s' % (STICK, rel), f)
+                ftp.storbinary('STOR %s/%s' % (STICK, rel), io.BytesIO(data))
             for name, data in (('copie_scr.sh', self.script), ('wbstick.sh', WRAPPER.encode())):
                 ftp.storbinary('STOR /dev/shmem/' + name, io.BytesIO(data))
         finally:
@@ -142,14 +182,23 @@ class Install:
         """what the script wrote: `outputs` and the new or changed text files on the stick"""
         ftp = self.open_ftp()
         try:
-            wrote = list(outputs)
+            ram = {name: size for kind, size, name in stage.ls(ftp, '/dev/shmem') if kind == '-'} if outputs else {}
+            wrote = [(path, ram[path.rsplit('/', 1)[1]]) for path in outputs if path.rsplit('/', 1)[1] in ram]
             for name, size in stage.ls_tree(ftp, STICK, odd=[]):
                 sent = self.files.get(name)
-                if name.lower().endswith(('.txt', '.log')) and (not sent or os.path.getsize(sent) != size):
-                    wrote.append('%s/%s' % (STICK, name))
-            for path in wrote:
-                data = stage.get(ftp, path)
-                if data and data.strip():
-                    self.say('---- %s ----\n%s' % (path.replace(STICK + '/', '').replace('/dev/shmem/', ''), data[-20000:].decode('utf-8', 'replace').rstrip()))
+                if name.lower().endswith(('.txt', '.log')) and (sent is None or len(sent) != size):
+                    wrote.append(('%s/%s' % (STICK, name), size))
+            total = 0
+            for i, (path, size) in enumerate(wrote):
+                if i == REPORT_FILES or total >= REPORT_BYTES:
+                    self.say('(%d more files not shown: see Files on the unit, %s)' % (len(wrote) - i, STICK))
+                    break
+                data, usable = tail(ftp, path, size)
+                total += len(data)
+                if data.strip():
+                    self.say('---- %s ----\n%s' % (path.replace(STICK + '/', '').replace('/dev/shmem/', ''), data.decode('utf-8', 'replace').rstrip()))
+                if not usable:
+                    ftp.close()
+                    ftp = self.open_ftp()
         finally:
             ftp.close()

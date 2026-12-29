@@ -70,6 +70,31 @@ class InstallTest(unittest.TestCase):
             with self.assertRaises(Refused):
                 install.read_stick(folder)
 
+    def test_links_out_of_the_folder_are_refused(self):
+        secret = stick({'key': b'private', 'sub/x': b''})
+        for name, target in (('CPL/leak', os.path.join(secret, 'key')), ('linked', os.path.join(secret, 'sub')), ('gone', '/nonexistent')):
+            folder = stick({'copie_scr.sh': install.decode(SCRIPT), 'CPL/plugin.so': b'so'})
+            try:
+                os.symlink(target, os.path.join(folder, name))
+            except OSError:
+                self.skipTest('no symlinks here')
+            with self.assertRaises(Refused):
+                install.read_stick(folder)
+
+    def test_the_size_cap_counts_what_is_read(self):
+        with mock.patch.object(install, 'MAX_BYTES', len(SCRIPT) + 3):
+            install.read_stick(stick({'copie_scr.sh': install.decode(SCRIPT)}))
+            with self.assertRaises(Refused):
+                install.read_stick(stick({'copie_scr.sh': install.decode(SCRIPT), 'big': b'12345678'}))
+
+    def test_a_huge_report_is_cut_while_it_is_read(self):
+        inst = install.Install(self.folder, lambda c: '', lambda: self.ftp, None, self.said.append)
+        for i in range(30):
+            self.ftp.files['/mnt/hbdebug/wbstick/R%02d.TXT' % i] = b'x' * 10 * install.TAIL
+        inst.report([])
+        self.assertLess(sum(map(len, self.said)), install.REPORT_BYTES + 2 * install.TAIL)
+        self.assertIn('more files not shown', self.said[-1])
+
 
 class RebootTest(unittest.TestCase):
     def test_the_watchdog_write_resets_the_unit(self):
