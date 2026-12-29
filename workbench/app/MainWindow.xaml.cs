@@ -225,7 +225,7 @@ public partial class MainWindow : Window
         InstallButton.IsEnabled = alive && CanDrive && !_taskRunning;
         ToolsButton.IsEnabled = alive && _state != "stopped";       // also a unit that hangs in its boot: Debug
         ShotButton.IsEnabled = CopyItem.IsEnabled = _frame.Length > 0;
-        CodingButton.IsEnabled = ConnectButton.IsEnabled = ResetItem.IsEnabled = alive && CanDrive;
+        ResetItem.IsEnabled = alive && CanDrive;
         PhoneItem.IsEnabled = alive && CanDrive && _apps;
         foreach (var b in _input) b.IsEnabled = CanDrive;
         RecordButton.IsEnabled = _playing == null && (_recording != null || CanDrive);
@@ -523,14 +523,12 @@ public partial class MainWindow : Window
         await Job(agent, "unplugging the phone", async () => await agent.Post("/aa/disconnect"));
     }
 
-    private void OnCoding(object sender, RoutedEventArgs e) => ShowTools("Coding");
 
     private Task<CodingData> Coding(Agent agent, bool refresh = false, bool background = false)
     {
         var session = _uptime is { } began ? DateTime.Now.AddMilliseconds(began - Environment.TickCount64) : DateTime.MinValue;
         return _coding.Get(agent.Settings.Unit, session, () => ToolsWindow.ReadCoding(agent), refresh, background);
     }
-    private void OnConnect(object sender, RoutedEventArgs e) => ShowTools("Connect");
 
     private async Task ListUnits()
     {

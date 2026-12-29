@@ -87,8 +87,8 @@ Right click gives the long form: MENU, BACK and the other hard buttons are held 
 A USB stick given to a running unit behaves as in the car: the app puts the car's own stick software (from the profile's flash) into the unit, which mounts the stick and runs its `copie_scr.sh` (an installer's menu appears after about half a minute; steer it with the iDrive knob). A reboot drops that software; it is put back automatically.
 
 While a unit boots and its screen is still black, the app shows the car's own boot picture, read at run time from the profile's flash (never stored in the repo or on the PC); without one, a drawn wordmark. The volume fader at the right is at 0 dB in the middle; above it the sound is amplified (clipped at full scale), double-click returns to 0 dB.
-**Coding…** shows what the running unit is coded to (read only, read once in the background when the unit is ready;
-**Refresh** reads again), **SSH, FTP…** its ports and the commands to connect
+**Tools…** > **Coding** shows what the running unit is coded to (read only, read once in the background when the unit is ready;
+**Refresh** reads again), the **Connect** tab its ports and the commands to connect
 (ssh needs the app platform). The bar at the bottom shows the uptime and how often the screen changes.
 The `⋯` menu has copy screen, reset, unplug phone, **Start all** and **Stop all**. In **Files…** you can drop files onto the window to upload them.
 
@@ -142,7 +142,7 @@ Protections:
 - Links are refused, so a rule cannot be bypassed by another path, and devices are never written.
 - Files up to 4 MB can be opened.
 
-### Shell, health…
+### Tools…
 **Shell** runs one command on the unit and shows the output (about 200 characters, no interactive programs, `cd` does not
 carry over to the next command). It is a full root shell on the emulated unit and will show anything you ask for,
 including key files.

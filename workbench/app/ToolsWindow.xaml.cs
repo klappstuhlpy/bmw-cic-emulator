@@ -27,9 +27,13 @@ public partial class ToolsWindow : Window
     }
 
     /// <summary>Show a tab; Coding and Connect fetch on the first look.</summary>
-    public async void Open(string tab)
-    {
+    public void Open(string tab) =>
         Tabs.SelectedItem = Tabs.Items.OfType<System.Windows.Controls.TabItem>().First(t => (string)t.Header == tab);
+
+    private async void OnTab(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (e.OriginalSource != Tabs || _agent == null) return;          // the grid's selection bubbles up here
+        var tab = (string)((System.Windows.Controls.TabItem)Tabs.SelectedItem).Header;
         if (tab == "Coding") await ShowCoding(refresh: false);
         if (tab == "Connect") await ReadPorts();
     }

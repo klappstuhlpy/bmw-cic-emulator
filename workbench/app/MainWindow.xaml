@@ -36,11 +36,9 @@
             </StackPanel>
             <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
                 <Button x:Name="FilesButton" Content="Files…" Click="OnFiles" IsEnabled="False" ToolTip="browse, edit and upload the unit's files (drag and drop)"/>
-                <Button x:Name="ToolsButton" Content="Shell, health…" Click="OnTools" IsEnabled="False" ToolTip="run a guest command, see resets, memory and processes, debug a hang"/>
+                <Button x:Name="ToolsButton" Content="Tools…" Click="OnTools" IsEnabled="False" ToolTip="shell, plugins, health, debug, coding, SSH and FTP ports"/>
                 <Button x:Name="InstallButton" Content="Install stick…" Click="OnInstall" IsEnabled="False" ToolTip="run a plugin's USB stick folder (copie_scr.sh) on this emulated unit"/>
                 <Button x:Name="UsbButton" Content="USB…" Click="OnUsb" ToolTip="give a USB device of this PC to the unit, or return it to Windows"/>
-                <Button x:Name="CodingButton" Content="Coding…" Click="OnCoding" IsEnabled="False" ToolTip="what the running unit is coded to (read only)"/>
-                <Button x:Name="ConnectButton" Content="SSH, FTP…" Click="OnConnect" IsEnabled="False" ToolTip="the unit's ssh, ftp and telnet ports on this PC"/>
                 <Button x:Name="ShotButton" Content="Screenshot" Click="OnShot" IsEnabled="False" ToolTip="save the unit's screen to Pictures (Ctrl+S)"/>
                 <Button x:Name="MoreButton" Content="⋯" Click="OnMore" ToolTip="more: copy the screen, reset the unit, all units">
                     <Button.ContextMenu>
