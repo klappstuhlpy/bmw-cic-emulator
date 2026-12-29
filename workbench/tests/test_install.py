@@ -110,7 +110,7 @@ class InstallTest(unittest.TestCase):
         self.ftp.files.update({overview.PLUGINS + '/CTL/PopupVol.manifest': b'<name>PopupVol</name>', '/mnt/hbdebug/ctl/version': b'1.1\n',
                                '/dev/shmem/rootvol.log': b'up\n'})
         text = overview.plugins(self.ftp, stage)
-        self.assertIn('CTL      PopupVol', text)
+        self.assertIn('CTL      added: PopupVol', text)
         self.assertIn('volume popup version 1.1', text)
         path = overview.bundle(tempfile.mkdtemp(), 'u', {'plugins.txt': text}, ['/nonexistent'], self.ftp, stage)
         self.assertEqual(sorted(zipfile.ZipFile(path).namelist()), ['plugins.txt', 'unit/dev/shmem/rootvol.log'])

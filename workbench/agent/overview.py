@@ -35,6 +35,7 @@ def size_of(ftp, stage, path):
 def plugins(ftp, stage):
     """the text of the Plugins tab"""
     lines = ['Plugins the iDrive loads (%s):' % PLUGINS]
+    stock = ('A4AApp', 'PIM', 'TerminalUIApp')          # what a clean f25 unit has
     for kind, _, name in sorted(stage.ls(ftp, PLUGINS), key=lambda e: e[2]):
         if kind != 'd':
             continue
@@ -45,7 +46,7 @@ def plugins(ftp, stage):
         for m in manifests[:5]:
             data, _ = tail(ftp, '%s/%s/%s' % (PLUGINS, name, m), 0)
             found += re.findall(r'<name>([^<]{1,80})</name>', data.decode('utf-8', 'replace'))[:1]
-        lines.append('  %-8s %s   [%s]' % (name, ', '.join(found) or ('no manifest: not loaded' if not manifests else '?'), ' '.join(sorted(names))))
+        lines.append('  %-8s %s%s   [%s]' % (name, 'stock: ' if name in stock else 'added: ', ', '.join(found) or ('no manifest: not loaded' if not manifests else '?'), ' '.join(sorted(names))))
     lines += ['', 'Installed by a stick:']
     some = False
     for label, path, version in INSTALLS:
