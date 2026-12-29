@@ -23,7 +23,7 @@ PNG = b'\x89PNG\r\n\x1a\nfake'
 
 
 class FakeGuest:
-    ks = True
+    ks, bringups = True, 0
 
     def __init__(self, png):
         self.sent, self.cmds, self.png, self.sh_fails, self.answers = [], [], png, False, {}
