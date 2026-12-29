@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private string _state = "stopped";
     private bool _ready;                                // the HMI takes input
     private string _why = "";                           // why the last start failed
+    private string _stale = "";                         // the status loop's banner: goes when its cause does
     private long _since = Environment.TickCount64;      // when _state last changed
     private readonly Dictionary<string, string> _busy = [];      // unit -> what is being done to it ("stopping"...)
     private readonly SemaphoreSlim _keys = new(1);      // presses arrive in the order they were made
@@ -244,6 +245,11 @@ public partial class MainWindow : Window
         if (_agent != null || _preview) StatusText.Text = alive ? text : "agent ended";
         StatusText.ToolTip = alive ? text : "the agent ended: restart the Workbench";
         List<string> extra = [];
+        if (alive && _state == "running" && _uptime is { } began)
+        {
+            var up = TimeSpan.FromMilliseconds(Environment.TickCount64 - began);
+            extra.Add($"up {(int)up.TotalHours}:{up.Minutes:00}:{up.Seconds:00}");     // moves with the 2 s status poll
+        }
         if (unit != null && _usb.GetValueOrDefault(unit) is { Count: > 0 } ids) extra.Add("USB " + string.Join(" ", ids));
         if (_task != null) extra.Add(_task);
         Extra.Text = string.Join("   |   ", extra);
@@ -395,10 +401,16 @@ public partial class MainWindow : Window
                         _taskRunning = t.GetProperty("state").GetString() == "running";
                     }
                     var why = s.TryGetProperty("error", out var w) ? w.GetString()! : "";
-                    if (why != _why && why != "") Notify(why);
-                    _why = why;
                     var note = s.TryGetProperty("note", out var n) ? n.GetString()! : "";     // why a USB stick will not work
-                    if (note != _note && note != "") Notify(note);
+                    // a banner of this loop goes when its cause does; other banners stay
+                    if (_stale != "" && _stale != why && _stale != note)
+                    {
+                        if (BannerText.Text == _stale) Notify("");
+                        _stale = "";
+                    }
+                    if (why != _why && why != "") Notify(_stale = why);
+                    _why = why;
+                    if (note != _note && note != "") Notify(_stale = note);
                     _note = note;
                     Volume.Connect(s.TryGetProperty("audio", out var audio) ? audio.GetInt32() : 0);
                     if (_state == "stopped")
@@ -409,7 +421,7 @@ public partial class MainWindow : Window
                         foreach (var name in _logs.Keys.Where(n => n is not ("build" or "emulator")).ToList()) { _logs.Remove(name); _logOffsets.Remove(name); }
                     }
                 }
-                catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Notify("the agent does not answer: " + e.Message); }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Notify(_stale = "the agent does not answer: " + e.Message); }
             else if (_why != "agent")
             {
                 _why = "agent";
