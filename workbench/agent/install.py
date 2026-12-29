@@ -21,7 +21,9 @@ MAX_BYTES, MAX_FILES = 200 << 20, 2000       # a stick, not somebody's whole dri
 TAIL, REPORT_FILES, REPORT_BYTES = 20000, 20, 100000     # what comes back: a script can write files of any size
 RUN_LIMIT = 15 * 60                          # s: an installer's menu counts down about a minute, then it writes
 
-WRAPPER = '''/mnt/EFS_RO/opt/bin/chmod -R 755 %s
+# the car's program folders: the console shell has fewer, and stick scripts call chmod, grep, codingtool...
+WRAPPER = '''export PATH=$PATH:/bin:/usr/bin:/sbin:/usr/sbin:/proc/boot:/mnt/EFS_RO/bin:/mnt/EFS_RO/usr/bin:/mnt/EFS_RO/opt/bin
+chmod -R 755 %s
 rm -f /fs/usb0 /dev/shmem/stick.rc
 ln -sP %s /fs/usb0
 ksh /dev/shmem/copie_scr.sh </dev/null >/dev/shmem/stick.log 2>&1
