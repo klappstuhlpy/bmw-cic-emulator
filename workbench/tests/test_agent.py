@@ -188,7 +188,7 @@ class AgentTest(unittest.TestCase):
         self.unit()
         self.assertEqual(self.call('/volume', {'n': -6})[0], 200)
         time.sleep(1.5)
-        sent = [t.split('"')[1].split()[9:] for t in self.session.guest.typed]     # 'hex' + header: from the function on
+        sent = [t.split('"')[1].split()[9:] for t in self.session.guest.typed if 'inj' in t]     # 'hex' + header: from the function on
         self.assertEqual(sent, [['0C', '01', '0C', '00', '01', '04'], ['0C', '01', '0C', '00', '00', '00'],
                                 ['0C', '01', '0C', '00', '01', '02'], ['0C', '01', '0C', '00', '00', '00']])
         for bad in ({'n': 0}, {'n': 21}, {'n': '1'}):
@@ -196,8 +196,9 @@ class AgentTest(unittest.TestCase):
 
     def test_volume_stand_in(self):
         srv = self.unit()
+        self.assertEqual(self.call('/volume', {'mute': True})[0], 200)         # on by default: cic.sh started the stand-in
+        self.assertEqual(srv.run('rootvol off'), 'ok')
         self.assertNotEqual(self.call('/volume', {'mute': True})[0], 200)      # off: nothing follows mute
-        self.assertEqual(getattr(self.session.guest, 'typed', []), [])
         self.assertIn('popup-reader 466444', srv.run('rootvol on'))
         self.assertEqual(self.call('/volume', {'mute': True})[0], 200)
         self.assertEqual(self.call('/volume', {'n': -3})[0], 200)

@@ -65,7 +65,7 @@ add usr/bin/gfxhog "$GUEST_TOOLS/gfxhog/build/gfxhog"           # cic test gfxme
 # the car's own dev-videoctrl (/dev/videoctrl) with its configuration; what CicHighEceUsaRoot registers for video comes from fake-root
 add usr/bin/dev-videoctrl "$CARFS/ifs/dev-videoctrl"; add etc/videoctrl-L6.cfg "$CARFS/ifs/videoctrl-L6.cfg"
 add usr/bin/fake-root "$GUEST_FAKES/root/build/fake-root"; add usr/bin/vctl "$GUEST_FAKES/root/build/vctl"
-# memory stand-in for a volume popup and a test reader; neither runs unless asked (cic ctl rootvol on)
+# memory stand-in for a volume popup (started by cic.sh) and a test reader
 add usr/bin/CicHighEceUsaRoot "$GUEST_FAKES/root/build/CicHighEceUsaRoot"; add usr/bin/popup-reader "$GUEST_FAKES/root/build/popup-reader"
 # the car's USB host stack (io-usb with devu-ohci.so and devu-ehci.so), on the board's OHCI and EHCI (QEMU 0036)
 add sbin/io-usb "$AA_CARFS/io-usb"; add lib/dll/devu-ohci.so "$AA_CARFS/devu-ohci.so"; add lib/dll/devu-ehci.so "$AA_CARFS/devu-ehci.so"

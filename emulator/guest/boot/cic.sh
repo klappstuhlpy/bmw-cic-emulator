@@ -143,6 +143,9 @@ if [ -n "$CIC_UNIT" ] && [ -x /usr/bin/dev-videoctrl ]; then
     /usr/bin/dev-videoctrl -v -c /etc/videoctrl-L6.cfg &     # the car's own, as srv-starter starts it
     /usr/bin/waitfor /dev/videoctrl 10
     /usr/bin/fake-root &                              # emulator: Root's video displayable
+    # emulator: the memory of the car's main process that a volume popup reads (M12162A, ROOT_SW in cic/control.py); it must run
+    # before HmiMain, a popup plugin looks for it seconds after the menu is up.  `cic ctl volume` moves it.
+    [ -x /usr/bin/CicHighEceUsaRoot ] && /usr/bin/CicHighEceUsaRoot 466444 84a7444 83f346c 842fb80 > /dev/shmem/rootvol.log 2>&1 &
     /usr/bin/dev-dspipc &                             # the car's dev-dspipc + video DSP: emulator stand-in
     /usr/bin/waitfor /dev/dspipc/dm642.0/ctrl 10
 fi

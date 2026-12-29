@@ -7,6 +7,30 @@ import time
 from .. import console
 from ..config import cfg
 
+# QNX's reboot (sysmgr_reboot, shutdown: the startup's reboot callout) starts the SoC watchdog and spins.  QEMU does not model that
+# watchdog, so the unit would spin for ever; -d unimp logs the write that starts it, and this side plays the chip.
+REBOOT = b'unimplemented on-chip write32 @0xffcc0004 = 0xa50000c0'
+
+
+def watch_reboot(guest, log: str):
+    """reset the unit when the guest asks for a reboot (qemu.log, followed from a thread of its own)"""
+    def follow():
+        pos = 0
+        while guest.q.poll() is None:
+            time.sleep(0.5)
+            try:
+                with open(log, 'rb') as f:
+                    f.seek(pos)
+                    new = f.read()
+            except OSError:
+                continue
+            new = new[:new.rfind(b'\n') + 1]      # whole lines only
+            pos += len(new)
+            if REBOOT in new and not guest.resetting:
+                guest.resetting = True
+                threading.Thread(target=reset, args=(guest, 'guest reboot'), daemon=True).start()
+    threading.Thread(target=follow, daemon=True).start()
+
 
 def typed_args(guest):
     """guest console lines that add the watchdog switches to MTPARGS, for a fake-mtp that knows -W (older images: command line unchanged)"""

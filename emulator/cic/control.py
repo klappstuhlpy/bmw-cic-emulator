@@ -3,7 +3,7 @@
 Server (inside `cic run`): a unix socket, one command per line, reply lines ended by a line '.'.  Commands:
   key NAME..            tap keys (enter, BACK, MENU, OPTION, RADIO, CD, NAV, TEL, up/right/down/left, quit = BACK held long)
   hold NAME SECS        hold a key               rot N             knob detents (+ clockwise, - counter-clockwise)
-  rootvol on|off|show [SW]   memory stand-in for a volume popup (SW M12051A|M12162A), then `volume N|mute` moves it
+  rootvol on|off|show [SW]   memory stand-in for a volume popup (SW M12051A|M12162A; on by default), `volume N|mute` moves it
   volume N [wheel]      volume knob (or the steering wheel's volume buttons), + louder; only the message to the HMI: in the emulator no
                         program changes a volume
   button NAME [SECS]    a button that reaches the HMI over MOST: voice, phone (steering wheel), fav1..fav8 (favourites; 3 s stores)
@@ -222,7 +222,7 @@ class Server:
             time.sleep(0.3)
         return 'ERR no console line with %r within %s s' % (pat, secs)
 
-    rootvol = ''      # software version the memory stand-in was started for, '' = off
+    rootvol = 'M12162A'  # software version the memory stand-in runs for (cic.sh starts it with these values), '' = off
 
     def _rootvol(self, args):
         """start or stop the stand-in for the main process's memory (guest/fakes/root/fake-rootvol.c); prints what a popup needs"""

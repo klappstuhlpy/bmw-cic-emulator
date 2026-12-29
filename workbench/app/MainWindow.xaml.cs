@@ -222,6 +222,7 @@ public partial class MainWindow : Window
         // only when the unit may be stuck: booting, not answering, or busy with a start or stop
         KillButton.Visibility = alive && (_state is "starting" or "hung" || _state == "running" && (!_ready || doing != null)) ? Visibility.Visible : Visibility.Collapsed;
         FilesButton.IsEnabled = alive && CanDrive;
+        InstallButton.IsEnabled = alive && CanDrive && !_taskRunning;
         ToolsButton.IsEnabled = alive && _state != "stopped";       // also a unit that hangs in its boot: Debug
         ShotButton.IsEnabled = CopyItem.IsEnabled = _frame.Length > 0;
         CodingButton.IsEnabled = ConnectButton.IsEnabled = ResetItem.IsEnabled = alive && CanDrive;
@@ -414,7 +415,7 @@ public partial class MainWindow : Window
                         Screen.Source = null;
                         _frame = [];
                         // the next boot has new logs: forget this one's, keep the build output
-                        foreach (var name in _logs.Keys.Where(n => n is not ("build" or "emulator")).ToList()) { _logs.Remove(name); _logOffsets.Remove(name); }
+                        foreach (var name in _logs.Keys.Where(n => n is not ("build" or "emulator" or "install")).ToList()) { _logs.Remove(name); _logOffsets.Remove(name); }
                     }
                 }
                 catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Notify(_stale = "the agent does not answer: " + e.Message); }
@@ -464,6 +465,7 @@ public partial class MainWindow : Window
             "console" => "the unit's serial console",
             "emulator" => "what `cic run` prints (units started from here)",
             "build" => "output of the task buttons",
+            "install" => "the last stick install: progress, the script's reports, the result",
             "mtp" => "MOST messages between the HMI and the emulator's fakes",
             "apps" => "the app supervisor's log",
             "aa" => "the native Android Auto service",
@@ -707,15 +709,39 @@ public partial class MainWindow : Window
         {
             Notify("");
             await _agent!.Post("/run", new { task = name });
-            (_taskRunning, _task) = (true, name + ": running");
-            _logOffsets.Remove("build");
-            _logs.Remove("build");
-            _source = "build";                          // show what it prints
-            foreach (var other in LogSources.Children.OfType<RadioButton>()) other.IsChecked = (string)other.Tag == _source;
-            ShowLog();
-            LogPanel.IsExpanded = true;
+            Follow(name, "build");
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Notify(e.Message); }
+        UpdateUi();
+    }
+
+    /// <summary>A task has started: show the log it writes.</summary>
+    private void Follow(string name, string log)
+    {
+        (_taskRunning, _task) = (true, name + ": running");
+        _logOffsets.Remove(log);
+        _logs.Remove(log);
+        _source = log;
+        foreach (var other in LogSources.Children.OfType<RadioButton>()) other.IsChecked = (string)other.Tag == _source;
+        ShowLog();
+        LogPanel.IsExpanded = true;
+    }
+
+    private async void OnInstall(object sender, RoutedEventArgs e)
+    {
+        var agent = _agent!;
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "The top folder of a plugin's USB stick (the one with copie_scr.sh)" };
+        if (dialog.ShowDialog(this) != true) return;
+        if (MessageBox.Show(this, $"Run {dialog.FolderName}\\copie_scr.sh on emulated unit {agent.Settings.Unit}?\n\nIt changes this unit like the stick changes a car, and may restart it. "
+                + "The folder is only read.", "CIC Workbench", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        try
+        {
+            Notify("");
+            await agent.Post("/install", new { folder = dialog.FolderName });
+            if (agent == _agent) Follow("install plugin", "install");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Notify(ex.Message); }
+        OnScreenClick(this, null!);                       // the keyboard drives the menu of the installer
         UpdateUi();
     }
 

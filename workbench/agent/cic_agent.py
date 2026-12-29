@@ -22,6 +22,7 @@ from cic.keys import KEY_NAMES
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from files import Files, Refused, splash as files_splash  # noqa: E402
 import stick  # noqa: E402
+from install import Install  # noqa: E402
 
 
 TAIL = 65536            # how much of a log the first read takes
@@ -63,6 +64,28 @@ def family(pid):
     for p in found:                                       # grows while it is walked
         found += children.get(p, [])
     return found
+
+
+class Job(threading.Thread):
+    """work of our own that shows as a task: poll() and label, as status() reads them"""
+    def __init__(self, work, say):
+        super().__init__(daemon=True)
+        self.work, self.say, self.code = work, say, None
+        self.start()
+
+    @property
+    def label(self):
+        return 'install plugin, restarting the unit' if self.work.phase == 'restarting' else 'install plugin'
+
+    def run(self):
+        try:
+            self.code = 0 if self.work.run() else 1
+        except (Exception, SystemExit) as e:          # FTP, the console, the folder: whatever it is, it is shown
+            self.say('FAILED: %s' % e)
+            self.code = 1
+
+    def poll(self):
+        return self.code
 
 
 class Agent:
@@ -182,7 +205,7 @@ class Agent:
                 s['error'] = self.log_tail()
         if self.task:
             done = self.task[1].poll()
-            s['task'] = {'name': self.task[0], 'state': 'running' if done is None else 'ok' if done == 0 else 'failed'}
+            s['task'] = {'name': getattr(self.task[1], 'label', self.task[0]), 'state': 'running' if done is None else 'ok' if done == 0 else 'failed'}
         return s
 
     def stick_start(self):
@@ -262,6 +285,34 @@ class Agent:
                 self.task = body['task'], subprocess.Popen(['bash', '-c', cmd], cwd=paths.ROOT, stdin=subprocess.DEVNULL, stdout=log,
                                                            stderr=log, start_new_session=True)
 
+    def install_log(self):
+        return os.path.join(paths.VAR, 'workbench-install-%s.log' % self.unit)
+
+    def unit_boot(self):
+        """(resets so far, takes input) of the running unit"""
+        try:
+            run = json.loads(self.send('status', 30))
+        except (Refused, ValueError):
+            return 0, False
+        return run.get('resets', 0), bool(run.get('hmi_ready'))
+
+    def install(self, body):
+        """run a stick folder's copie_scr.sh on the running unit (install.py); progress and result are the 'install' log"""
+        with self.lock:
+            if self.task and self.task[1].poll() is None:
+                raise Refused(409, '%s is still running' % self.task[0])
+            if not self.unit_boot()[1]:
+                raise Refused(409, 'the unit is not ready')
+            os.makedirs(paths.VAR, exist_ok=True)
+
+            def say(line, mode='a'):
+                with open(self.install_log(), mode, encoding='utf-8') as f:
+                    f.write(line + '\n')
+
+            work = Install(body.get('folder'), self.sh, self.open_ftp, self.unit_boot, say)
+            say('install from %s on unit %s' % (body['folder'], self.unit), 'w')
+            self.task = 'install plugin', Job(work, say)
+
     def open_ftp(self):
         """the emulated unit's FTP server (quiet: nothing is typed on its console); never a car's"""
         os.environ['CIC_TARGET'] = 'emu:' + self.unit
@@ -286,6 +337,8 @@ class Agent:
         build = os.path.join(paths.VAR, 'workbench-task.log')
         if os.path.exists(build):
             out['build'] = local_new(build, seen('build'))
+        if os.path.exists(self.install_log()):
+            out['install'] = local_new(self.install_log(), seen('install'))
         emulator = os.path.join(paths.VAR, 'workbench-run.log')            # what `cic run` prints, when we started it
         if os.path.exists(emulator):
             out['emulator'] = local_new(emulator, seen('emulator'))
@@ -503,7 +556,7 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None, ho
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
     gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen, '/splash': agent.splash}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/sh': agent.shell, '/health': agent.health,
+    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/install': agent.install, '/sh': agent.shell, '/health': agent.health,
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):

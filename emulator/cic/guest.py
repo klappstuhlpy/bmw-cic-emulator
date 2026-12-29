@@ -131,6 +131,7 @@ class Guest(Qemu):
                 self.shadow.br.feeder.skip_backlog_once = True    # the restored guest already has the backlog (in its pipe FIFO or consumed)
             extra += self.snap.qemu_args()
         super().__init__(spec.qemu, spec.ifs, spec.out, spec.window, extra)
+        watchdog.watch_reboot(self, os.path.join(spec.out, 'qemu.log'))
         self.clients: list = []
         self.cl = threading.Lock()
         self.on_out = self._fan
