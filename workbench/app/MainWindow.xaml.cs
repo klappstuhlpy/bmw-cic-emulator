@@ -984,6 +984,17 @@ public partial class MainWindow : Window
         {
             Notify($"checking {d.Name}…", error: false);
             var (why, storage) = await Usb.Check(d);
+            if (why != null && d.Shared)
+            {
+                // an earlier forced bind keeps Windows' drivers off, so it cannot be judged: hand it back first, then look again
+                await Usb.Return(d);
+                d = d with { Shared = false };
+                for (var i = 0; why != null && i < 10; i++)         // Windows takes a few seconds to load them
+                {
+                    await Task.Delay(1000);
+                    (why, storage) = await Usb.Check(d);
+                }
+            }
             Notify("");
             if (why != null) { MessageBox.Show(this, $"{d.Name} stays in Windows: {why}.", "CIC Workbench"); return; }
             var steps = (d.Shared ? "" : "- share it with usbipd (Windows asks for administrator rights)\n")
