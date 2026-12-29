@@ -17,9 +17,18 @@
                 <TextBox x:Name="Output" IsReadOnly="True" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
             </DockPanel>
         </TabItem>
+        <TabItem Header="Plugins">
+            <DockPanel Margin="6">
+                <Button x:Name="PluginsButton" DockPanel.Dock="Top" Content="Refresh" Click="OnPlugins" HorizontalAlignment="Left" ToolTip="what is installed on this unit (read only, over FTP)"/>
+                <TextBox x:Name="Plugins" IsReadOnly="True" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+            </DockPanel>
+        </TabItem>
         <TabItem Header="Health">
             <DockPanel Margin="6">
-                <Button x:Name="RefreshButton" DockPanel.Dock="Top" Content="Refresh" Click="OnRefresh" HorizontalAlignment="Left" ToolTip="ask the unit for resets, free memory, crash dumps and processes"/>
+                <WrapPanel DockPanel.Dock="Top">
+                    <Button x:Name="RefreshButton" Content="Refresh" Click="OnRefresh" ToolTip="ask the unit for resets, free memory, crash dumps and processes"/>
+                    <Button x:Name="BundleButton" Content="Save debug bundle" Click="OnBundle" ToolTip="a zip of logs, system log, processes, screen and plugin list, kept on this PC (it can hold private data)"/>
+                </WrapPanel>
                 <TextBox x:Name="Health" IsReadOnly="True" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
             </DockPanel>
         </TabItem>

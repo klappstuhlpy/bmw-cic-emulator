@@ -19,6 +19,7 @@ from files import Refused, stage
 STICK = '/mnt/hbdebug/wbstick'               # the copy on the unit; ours, replaced by every install
 MAX_BYTES, MAX_FILES = 200 << 20, 2000       # a stick, not somebody's whole drive
 TAIL, REPORT_FILES, REPORT_BYTES = 20000, 20, 100000     # what comes back: a script can write files of any size
+BOOT_LOOP = 4                                             # resets after one restart: it will not come back
 RUN_LIMIT = 15 * 60                          # s: an installer's menu counts down about a minute, then it writes
 
 # the car's program folders: the console shell has fewer, and stick scripts call chmod, grep, codingtool...
@@ -129,7 +130,7 @@ class Install:
         self.sh('ksh /dev/shmem/wbstick.sh </dev/null >/dev/null 2>&1 & echo started')
         code = self.wait(before)
         if code is None:
-            return self.after_reboot()
+            return self.after_reboot(before)
         self.report(['/dev/shmem/stick.log'])
         self.sh('rm -f /fs/usb0; sync')
         self.say('the script ended with exit code %s%s' % (code, '' if code == '0' else ': FAILED'))
@@ -163,11 +164,19 @@ class Install:
                 return words[0]
         raise Refused(409, 'the script did not end within %d min (it may still run)' % (RUN_LIMIT // 60))
 
-    def after_reboot(self):
+    def after_reboot(self, before):
         self.phase = 'restarting'
         self.say('the script restarted the unit: waiting for it to come back')
         end = time.time() + 10 * 60
-        while not self.unit()[1]:
+        while True:
+            resets, ready = self.unit()
+            if ready:
+                break
+            if resets <= before:
+                raise Refused(409, 'the unit was stopped while it restarted')
+            if resets >= before + BOOT_LOOP:
+                raise Refused(409, 'boot loop: the unit reset itself %d times since the script restarted it. What was installed probably '
+                                   'breaks the boot; see the emulator log, and use another unit or remove it' % (resets - before))
             if time.time() > end:
                 raise Refused(409, 'the unit did not come back within 10 min: see the console log')
             self.pause(5)

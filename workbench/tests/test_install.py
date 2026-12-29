@@ -95,6 +95,26 @@ class InstallTest(unittest.TestCase):
         self.assertLess(sum(map(len, self.said)), install.REPORT_BYTES + 2 * install.TAIL)
         self.assertIn('more files not shown', self.said[-1])
 
+    def test_a_boot_loop_and_a_stopped_unit_end_the_wait(self):
+        for boots, word in (((5, False), 'boot loop'), ((0, False), 'stopped')):
+            inst = install.Install(self.folder, lambda c: '', lambda: self.ftp, lambda: boots, self.said.append, pause=lambda s: None)
+            with self.assertRaisesRegex(Exception, word):
+                inst.after_reboot(0)
+
+    def test_overview_and_bundle(self):
+        import zipfile
+        import overview
+        tree = {overview.PLUGINS: [('d', 0, 'CTL')], overview.PLUGINS + '/CTL': [('-', 40, 'PopupVol.manifest')],
+                '/mnt/hbdebug': [('d', 0, 'ctl')], '/mnt/hbdebug/ctl': [('-', 4, 'version')], '/dev/shmem': [('-', 3, 'rootvol.log')]}
+        stage = mock.Mock(ls=lambda ftp, path: tree.get(path, []))
+        self.ftp.files.update({overview.PLUGINS + '/CTL/PopupVol.manifest': b'<name>PopupVol</name>', '/mnt/hbdebug/ctl/version': b'1.1\n',
+                               '/dev/shmem/rootvol.log': b'up\n'})
+        text = overview.plugins(self.ftp, stage)
+        self.assertIn('CTL      PopupVol', text)
+        self.assertIn('volume popup version 1.1', text)
+        path = overview.bundle(tempfile.mkdtemp(), 'u', {'plugins.txt': text}, ['/nonexistent'], self.ftp, stage)
+        self.assertEqual(sorted(zipfile.ZipFile(path).namelist()), ['plugins.txt', 'unit/dev/shmem/rootvol.log'])
+
 
 class RebootTest(unittest.TestCase):
     def test_the_watchdog_write_resets_the_unit(self):

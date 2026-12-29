@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from files import Files, Refused, splash as files_splash  # noqa: E402
 import stick  # noqa: E402
 from install import Install  # noqa: E402
+import overview  # noqa: E402
 
 
 TAIL = 65536            # how much of a log the first read takes
@@ -313,6 +314,45 @@ class Agent:
             say('install from %s on unit %s' % (body['folder'], self.unit), 'w')
             self.task = 'install plugin', Job(work, say)
 
+    def plugins(self):
+        """what is installed, from the unit's disks"""
+        ftp = self.open_ftp()
+        try:
+            import stage
+            return {'text': overview.plugins(ftp, stage)}
+        finally:
+            ftp.close()
+
+    def debug_bundle(self, body):
+        """one zip for a problem report.  Each part is taken when the unit can give it: a unit that hangs or loops still gets
+        the PC's logs"""
+        texts, ftp, stage = {}, None, None
+
+        def part(name, get):
+            try:
+                texts[name] = get()
+            except (Refused, OSError, EOFError, SystemExit, ValueError, ftplib.Error) as e:
+                texts[name] = 'not available: %s' % e
+        part('status.json', self.status)
+        if texts['status.json'].get('hmi_ready'):
+            part('screen.png', self.screen)
+            part('health.json', lambda: self.health({}))
+            part('sloginfo.txt', lambda: self.sh('sloginfo'))
+            part('plugins.txt', lambda: self.plugins()['text'])
+            try:
+                ftp = self.open_ftp()
+                import stage
+            except (Refused, OSError, EOFError, SystemExit, ftplib.Error):
+                pass
+        local = [os.path.join(paths.VAR, 'workbench-run.log'), self.install_log(), os.path.join(paths.VAR, 'workbench-task.log')]
+        local += sorted(glob.glob(os.path.join(paths.VAR, 'runs', 'run', '*', 'qemu.log')), key=os.path.getmtime)[-1:]
+        try:
+            path = overview.bundle(os.path.join(paths.VAR, 'debug'), self.unit, texts, local, ftp, stage)
+        finally:
+            if ftp:
+                ftp.close()
+        return {'path': path}
+
     def open_ftp(self):
         """the emulated unit's FTP server (quiet: nothing is typed on its console); never a car's"""
         os.environ['CIC_TARGET'] = 'emu:' + self.unit
@@ -556,7 +596,7 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None, ho
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
     gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen, '/splash': agent.splash}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/install': agent.install, '/sh': agent.shell, '/health': agent.health,
+    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/install': agent.install, '/sh': agent.shell, '/health': agent.health, '/bundle': agent.debug_bundle, '/plugins': lambda body: agent.plugins(),
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):

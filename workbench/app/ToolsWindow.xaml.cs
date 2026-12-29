@@ -183,6 +183,28 @@ public partial class ToolsWindow : Window
         button.IsEnabled = true;
     }
 
+    private async void OnPlugins(object sender, RoutedEventArgs e)
+    {
+        PluginsButton.IsEnabled = false;
+        Plugins.Text = "reading the unit's disks…";
+        try { Plugins.Text = JsonDocument.Parse(await _agent.Post("/plugins")).RootElement.GetProperty("text").GetString(); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Plugins.Text = ex.Message; }
+        PluginsButton.IsEnabled = true;
+    }
+
+    private async void OnBundle(object sender, RoutedEventArgs e)
+    {
+        BundleButton.IsEnabled = false;
+        Health.Text = "collecting…";
+        try
+        {
+            var path = JsonDocument.Parse(await _agent.Post("/bundle")).RootElement.GetProperty("path").GetString();
+            Health.Text = $"saved in WSL:\n{path}\n\nIt can hold private data (coding, phones in logs): share it only with people you trust.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Health.Text = ex.Message; }
+        BundleButton.IsEnabled = true;
+    }
+
     private async void OnRefresh(object sender, RoutedEventArgs e)
     {
         RefreshButton.IsEnabled = false;
