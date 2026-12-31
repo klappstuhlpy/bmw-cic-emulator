@@ -1,10 +1,11 @@
---- a/hw/block/pflash_cfi02.c
-+++ b/hw/block/pflash_cfi02.c
+diff -Nru a/hw/block/pflash_cfi02.c b/hw/block/pflash_cfi02.c
+--- a/hw/block/pflash_cfi02.c	2026-12-30 15:16:52
++++ b/hw/block/pflash_cfi02.c	2026-12-30 15:18:02
 @@ -107,6 +107,11 @@
      unsigned long *sector_erase_map;
      char *name;
      void *storage;
-+    /* CIC emu (patch 0043): S29GL-P behaviour, see pflash_mirrorbit_write() */
++    /* CIC emu (patch 0048): S29GL-P behaviour, see pflash_mirrorbit_write() */
 +    bool mirrorbit;
 +    int wbuf_left;              /* words still to come; -1: the count comes next */
 +    int wbuf_n;
@@ -28,14 +29,12 @@
      case 0x98:
          /* CFI query mode */
          if (boff < sizeof(pfl->cfi_table)) {
-@@ -426,6 +440,80 @@
-     set_bit(sector_info.num, pfl->sector_erase_map);
-     /* Set (or reset) the 50 us timer for additional erase commands.  */
+@@ -428,6 +442,80 @@
      timer_mod(&pfl->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 50000);
-+}
-+
+ }
+ 
 +/*
-+ * CIC emu (patch 0043): what the car's flash driver (devf-generic, CFI_MirrorBit) uses of a Spansion S29GL-P and this model lacks.
++ * CIC emu (patch 0048): what the car's flash driver (devf-generic, CFI_MirrorBit) uses of a Spansion S29GL-P and this model lacks.
 + * - Write to buffer: AA, 55, 25 at the sector, word count - 1 at the sector, the words, 29 at the sector.  Nothing is programmed
 + *   before the 29, and like a single program it only clears bits.
 + * - The sector protection command sets (40, 50, C0, E0), left with 90 00 or F0: every sector reads as not protected.
@@ -106,9 +105,11 @@
 +    pfl->bypass = 0;
 +    pflash_reset_state_machine(pfl);
 +    return true;
- }
- 
++}
++
  static void pflash_write(void *opaque, hwaddr offset, uint64_t value,
+                          unsigned int width)
+ {
 @@ -437,6 +525,9 @@
      uint8_t cmd;
  
@@ -136,9 +137,9 @@
      DEFINE_PROP_STRING("name", PFlashCFI02, name),
  };
  
---- a/hw/sh4/r2d.c
-+++ b/hw/sh4/r2d.c
-@@ -43,6 +43,7 @@
+--- a/hw/sh4/r2d.c	2026-12-30 15:16:52
++++ b/hw/sh4/r2d.c	2026-12-30 15:18:02
+@@ -44,6 +44,7 @@
  #include "hw/core/loader.h"
  #include "hw/usb/usb.h"
  #include "hw/block/flash.h"
@@ -146,7 +147,15 @@
  #include "hw/net/smc91c111.h"
  #include "system/hostmem.h"
  #include "qom/object.h"
-@@ -374,10 +375,43 @@
+@@ -310,6 +311,7 @@
+     MemoryRegion *sdram = g_new(MemoryRegion, 1);
+     MemoryRegion *sdram2;
+     DriveInfo *dinfo;
++    bool car_flash = false;             /* CIC emu (patch 0048) */
+     DeviceState *dev;
+     SysBusDevice *busdev;
+     MemoryRegion *address_space_mem = get_system_memory();
+@@ -375,10 +377,44 @@
      /* CIC emu (patch 0039): not when the EFS_RO window takes area 0 (below); the CIC boots from RAM and never reads this flash. */
      if (!object_resolve_path_type("/objects/cicnv", TYPE_MEMORY_BACKEND, NULL)) {
          dinfo = drive_get(IF_PFLASH, 0, 0);
@@ -156,7 +165,7 @@
 -                              0x555, 0x2aa, 0);
 +        if (dinfo && blk_getlength(blk_by_legacy_dinfo(dinfo)) == 128 * MiB) {
 +            /*
-+             * CIC emu (patch 0043): `-drive if=pflash,format=raw,file=<128 MiB>` is the car's own flash chip, a S29GL01GP (256 KiB
++             * CIC emu (patch 0048): `-drive if=pflash,format=raw,file=<128 MiB>` is the car's own flash chip, a S29GL01GP (256 KiB
 +             * sectors) at the car's address 0, for the car's devf-generic.  It covers areas 0 and 1, except 0x04800000-0x04a3ffff, where
 +             * the devices of area 1 below are: that part of the chip (inside fs0p2) cannot be reached.  A gap, not an overlap: with the
 +             * devices on top of the chip, reads of the IDE registers returned flash data.
@@ -164,6 +173,7 @@
 +            static const struct { const char *name; hwaddr start, end; } part[] = {
 +                { "cic.flash.low", 0, 0x04800000 }, { "cic.flash.high", 0x04a40000, 128 * MiB },
 +            };
++            car_flash = true;
 +            dev = qdev_new(TYPE_PFLASH_CFI02);
 +            qdev_prop_set_drive(dev, "drive", blk_by_legacy_dinfo(dinfo));
 +            qdev_prop_set_uint32(dev, "num-blocks", 128 * MiB / (256 * KiB));
@@ -194,3 +204,19 @@
      }
  
      /*
+@@ -463,9 +499,12 @@
+     sysbus_connect_irq(busdev, 0, &fpga->irq[KEY]);
+     fpga->irlmsk |= irqtab[KEY].msk;
+ 
+-    /* CIC emu (patch 0043): the Harman FPGA's sound channels, interrupts 7 (playing) and 6 (recording) as on the car */
+-    cic_sound_init(address_space_mem, &fpga->irq[RTC_T], &fpga->irq[RTC_A]);
+-    fpga->irlmsk |= irqtab[RTC_T].msk | irqtab[RTC_A].msk;
++    /* CIC emu (patch 0043): the Harman FPGA's sound channels, interrupts 7 (playing) and 6 (recording) as on the car; not with its flash
++     * chip (patch 0048), which is at the same addresses here */
++    if (!car_flash) {
++        cic_sound_init(address_space_mem, &fpga->irq[RTC_T], &fpga->irq[RTC_A]);
++        fpga->irlmsk |= irqtab[RTC_T].msk | irqtab[RTC_A].msk;
++    }
+ 
+     /* Todo: register on board registers */
+     memset(&boot_params, 0, sizeof(boot_params));

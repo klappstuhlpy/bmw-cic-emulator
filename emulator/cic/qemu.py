@@ -67,7 +67,14 @@ def usb_args(ident: str) -> dict:
 
 class Qemu:
     """the emulated machine: `ifs` boot image, `out` run directory, `extra` more QEMU arguments (unit disks, host pipes)"""
-    def __init__(self, qemu_bin: str, ifs: str, out: str, window: bool, extra: list[str]):
+    @staticmethod
+    def sound(window: bool, file: str = '') -> list[str]:
+        """where the unit's sound goes: with a window the default output of the system this runs on (QEMU finds it), without one nowhere.
+        file: put before the name when it goes to a file (the Combox beside the CIC has its own)"""
+        out = re.sub(r'path=(.*/)?', lambda m: m[0] + file, cfg.sound.output)
+        return ['-audio', out] if out != 'auto' else [] if window else ['-audio', 'driver=none']
+
+    def __init__(self, qemu_bin: str, ifs: str, out: str, window: bool, extra: list[str], sound: list[str] | None = None):
         self.out = out
         self.work = tempfile.mkdtemp(prefix='cicemu')
         self.qmp_path = os.path.join(self.work, 'qmp.sock')
@@ -79,7 +86,7 @@ class Qemu:
         cmd = [qemu_bin, '-M', 'r2d', '-cpu', 'sh7785', '-monitor', 'none', '-qmp', 'unix:%s,server,nowait' % self.qmp_path,
                '-serial', 'unix:%s,server,nowait' % self.key_path, '-serial', 'stdio',
                '-device', 'loader,file=%s,addr=0x08010000,force-raw=on' % ifs, '-device', 'loader,addr=%s,cpu-num=0' % ifs_entry(ifs),
-               '-d', 'guest_errors,unimp', '-D', os.path.join(out, 'qemu.log')] + disp + list(extra)
+               '-d', 'guest_errors,unimp', '-D', os.path.join(out, 'qemu.log')] + disp + (self.sound(window) if sound is None else sound) + list(extra)
         self.q = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.out_buf = bytearray()          # everything the guest console printed
         self.echo = False

@@ -11,7 +11,7 @@ Changed, because the emulated board has other hardware (every stand-in takes the
   sbin/io-usb, bin/mount         the car's, with the addresses of the board's USB and network controllers
   sbin/io-display, usr/bin/{layermanager,dev-mlb,devc-ser8250hb,srv-drvflsh}   nothing: no display, MOST, tuner or DVD drive here
   etc/passwd, etc/shadow         the emulator-only login (emulator/emu.env); the image's own is never used
-Everything else is the car's file, byte for byte.  The flash is not in the image: it is the emulated chip (QEMU patch 0043)."""
+Everything else is the car's file, byte for byte.  The flash is not in the image: it is the emulated chip (QEMU patch 0048)."""
 import json, os, subprocess, sys
 
 here = os.path.dirname(os.path.abspath(__file__))

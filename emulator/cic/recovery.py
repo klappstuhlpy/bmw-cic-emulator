@@ -92,7 +92,7 @@ class Recovery(Guest):
 
 class RecoverySession(Session):
     def __init__(self, name: str, spec: Spec, console_port: int, flash: str, stick: str | None):
-        super().__init__(name, spec, None, console_port, headless=True)       # it draws nothing here: no window
+        super().__init__(name, spec, None, None, console_port, headless=True)       # it draws nothing here: no window
         self.flash, self.stick, self.plugs = flash, stick, 0
         self.wanted = threading.Event()          # `cic ctl reset`: done by serve(), like the unit's own restarts
 

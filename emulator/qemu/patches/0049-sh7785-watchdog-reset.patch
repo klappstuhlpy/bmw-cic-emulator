@@ -26,7 +26,7 @@
 +    if (addr == WDT_CSR_ADDR && size == 4 && val >> 24 == 0xa5 &&
 +        (val & WDT_CSR_TME_WTIT) == WDT_CSR_TME_WTIT) {
 +        /*
-+         * CIC emu (patch 0044): the watchdog resets the CPU when it runs out.
++         * CIC emu (patch 0049): the watchdog resets the CPU when it runs out.
 +         * The car's kernel uses it only to reboot: it starts it and spins, so
 +         * there is no count to model. Still logged: programs around QEMU
 +         * see the reboot by this line.

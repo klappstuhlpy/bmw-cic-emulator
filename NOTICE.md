@@ -21,6 +21,8 @@ any project named here. Product names and trademarks belong to their owners and 
 | `emulator/guest/startup/vendor-qnx650/` | QNX Software Systems | Apache-2.0, notices in the files ([text](LICENSES/Apache-2.0.txt)) | any change to them: Apache-2.0 |
 | `car/apps/aa/hd/c64avc-argb1555.patch` (a change to the c64avc video decoder, which `hd/build-decoder.sh` takes from the bmw-cic-androidauto submodule) | wdijahah (bmw-cic-mmi) and josemalm32 | GPL-3.0 ([text](LICENSES/GPL-3.0.txt)) | the patch: GPL-3.0 |
 | `third_party/qnx632-openssh` (submodule, not copied here) | chundla; OpenSSH: the OpenBSD project and others | BSD-2-Clause; OpenSSH's own licenses | the build recipe `car/installer/build-sshd.sh` |
+| [Bumble](https://github.com/google/bumble) (installed with pip, not copied here), used by `emulator/combox_bt.py` for the simulated Bluetooth chip and phone | Google LLC | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | `combox_bt.py` |
+| [sounddevice](https://github.com/spatialaudio/python-sounddevice) with [PortAudio](https://www.portaudio.com) (installed with pip, not copied here), used by `emulator/combox_bt.py` for the computer's microphone | Matthias Geier; Ross Bencina, Phil Burk | MIT | nothing |
 | `car/apps/car/font.h` (letters drawn from the font Barlow) | The Barlow Project Authors | SIL Open Font License 1.1 ([text](car/apps/car/font/OFL.txt)) | the conversion `font/make.swift` |
 
 ## Parts with a noncommercial license
@@ -43,7 +45,7 @@ removed, open an issue.
 
 | Part | Owner |
 |---|---|
-| `firmware/profiles/*/data/`: programs, libraries, images and data of the head unit | BMW, Harman, QNX and their suppliers |
+| `firmware/profiles/*/data/`: programs, libraries, images and data of the head unit and of the Combox | BMW, Harman, QNX and their suppliers |
 | `emulator/guest/startup/callouts_sh7785.S` (copied bytes of the head unit's startup code) and the excerpts of configuration files, strings and disassembly in `archive/` and `docs/research/`, the symbol lists in `car/platform/car-symbols/`, and what screenshots show of the HMI | the same |
 | the startup code (`crt1.o`, `crti.o`, `crtn.o` and the like) that the QNX 6.3.2 compiler links into `car/coding/codewrite`; the rest of that program is ours (`codewrite.c`) | QNX |
 | `car/apps/doom/pixels.c`, `pixels.h`, and parts of `qnx_backend.c`, `qnx_backend.h`, `lmgr.c` (also built into the example and status apps) | josemalm32, from `cic-plugin-framework`, which has no license |

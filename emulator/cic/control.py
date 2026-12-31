@@ -1,7 +1,7 @@
 """The control socket: how anything outside `cic run` drives a running unit (windowed or headless).
 
 Server (inside `cic run`): a unix socket, one command per line, reply lines ended by a line '.'.  Commands:
-  key NAME..            tap keys (enter, BACK, MENU, OPTION, RADIO, CD, NAV, TEL, up/right/down/left, quit = BACK held long)
+  key NAME..            tap keys (enter, BACK, MENU, OPTION, RADIO, CD, NAV, TEL, up/right/down/left, quit = BACK held long, vol+, vol-, mute)
   hold NAME SECS        hold a key               rot N             knob detents (+ clockwise, - counter-clockwise)
   rootvol on|off|show [SW]   memory stand-in for a volume popup (SW M12051A|M12162A; on by default), `volume N|mute` moves it
   volume N [wheel]      volume knob (or the steering wheel's volume buttons), + louder; only the message to the HMI: in the emulator no
@@ -18,6 +18,8 @@ Server (inside `cic run`): a unix socket, one command per line, reply lines ende
   reset                 IOC reset (reboot; disks keep their state), returns when the HMI menu is back
   shadow live|dump|stats|status      shadow-mode feeder (runs started with --shadow)
   aa disconnect         drop the phone connection as a USB unplug would (runs started with --enable-apps)
+  phone [ring NUMBER | hangup | play [FILE] | pause]    the simulated phone behind the Combox: somebody calls it, the caller hangs up, its music (FILE: a music
+                        file, needs ffmpeg); replies what it has seen so far
   status                JSON: readiness, unit, ports, boot timings, snapshot, resets, AA and shadow facts
   quit                  end the emulator
 Client: `Client` below, and the `cic ctl` command."""
@@ -181,12 +183,14 @@ class Server:
                 self.s.aa.disconnect_phone()
                 return 'ok'
             return 'ERR aa disconnect (needs a run started with --enable-apps)'
+        if cmd == 'phone':
+            return self.s.combox.phone(arg) if self.s.combox else 'ERR there is no Combox in this run'
         if cmd == 'status':
             return json.dumps(self.s.status(self.is_ready()))
         if cmd == 'quit':
             threading.Thread(target=self.s.quit, daemon=True).start()
             return 'bye'
-        return 'ERR unknown command %r (key, hold, rot, shot, wait-quiet, sh, logs, wait-line, inj, reset, shadow, aa, status, quit)' % cmd
+        return 'ERR unknown command %r (key, hold, rot, shot, wait-quiet, sh, logs, wait-line, inj, reset, shadow, aa, phone, status, quit)' % cmd
 
     def _logs(self, arg: str) -> str:
         w = arg.split()

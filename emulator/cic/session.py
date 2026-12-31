@@ -10,7 +10,7 @@ import paths
 
 from . import console, control, unit as units
 from .config import cfg
-from .features import aa as aa_feature, apps as apps_feature, shadow as shadow_feature, watchdog
+from .features import aa as aa_feature, apps as apps_feature, combox as combox_feature, shadow as shadow_feature, watchdog
 from .guest import Guest, Spec
 from .qemu import usb_args
 from .keys import QemuKeySource
@@ -21,8 +21,8 @@ APPS_HELP = 'Apps: CD/Multimedia (Enter), Left, rotate to "Apps", Enter: the lis
 
 
 class Session:
-    def __init__(self, name: str, spec: Spec, aa: aa_feature.AaHost | None, console_port: int, headless: bool):
-        self.name, self.spec, self.aa, self.headless = name, spec, aa, headless
+    def __init__(self, name: str, spec: Spec, aa: aa_feature.AaHost | None, combox: combox_feature.Combox | None, console_port: int, headless: bool):
+        self.name, self.spec, self.aa, self.combox, self.headless = name, spec, aa, combox, headless
         self.done = threading.Event()
         self.console_port = console_port
         self.guest: Guest = None
@@ -80,7 +80,7 @@ class Session:
 
     def serve(self) -> int:
         g, sp = self.guest, self.spec
-        console.say('booting the CIC%s ... console: nc localhost %d ; control: cic ctl%s ...  (socket %s)%s' % (
+        console.say('booting the CIC%s ... console: 127.0.0.1 port %d ; control: cic ctl%s ...  (socket %s)%s' % (
             ' (apps)' if sp.apps else ' (shadow)' if sp.shadow_source else '', self.console_port, '' if self.name == 'car' else ' --unit ' + self.name, self.server.path,
             '' if self.headless else '; type into the QEMU window (click it once if not focused).'))
         if not g.boot_cic():
@@ -175,7 +175,7 @@ def run(name: str = 'car', profile: str = paths.DEFAULT_PROFILE, headless: bool 
                          '--enable-apps (cic run %s), quit, then with --enable-apps' % (name, unit.meta['profile'], name))
     spec = Spec(ifs=ifs, qemu=paths.QEMU_BIN, out=out, window=not headless, unit=unit, snapshot=snapshot_mode, apps=enable_apps, watchdog=watchdog,
                 aa_conf=aa_conf, shadow_source=shadow)
-    aa = None
+    aa = combox = None
     sess = None
     try:
         if unit:
@@ -210,10 +210,17 @@ def run(name: str = 'car', profile: str = paths.DEFAULT_PROFILE, headless: bool 
         if shadow:
             spec.shadow = shadow_feature.session(shadow, os.path.join(out, 'shadow.mirror'), apps=enable_apps)
             spec.qextra += spec.shadow.qemu_args()
-        sess = Session(name, spec, aa, console_port, headless)
+        if cfg.combox.start and not shadow:                        # in shadow mode the car's own Combox speaks
+            combox = combox_feature.Combox(out, heard=not headless)
+            spec.qextra += combox.qemu_args()
+        sess = Session(name, spec, aa, combox, console_port, headless)
         sess.start_guest()
+        if combox:
+            combox.watch(sess.guest)
         return sess.serve()
     finally:
+        if combox:
+            combox.stop()
         if sess:
             sess.finish()
         elif aa:
