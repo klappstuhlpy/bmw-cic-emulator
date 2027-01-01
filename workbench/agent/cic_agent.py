@@ -261,6 +261,39 @@ class Agent:
         """IOC reset: the unit reboots, its disks keep their state.  The server answers only when the menu is back"""
         self.press('reset')
 
+    def phone(self, body):
+        """the Combox's simulated phone (emulator/combox_bt.py): '' = what it has seen"""
+        what, number, song = body.get('what', ''), body.get('number'), body.get('file')
+        if what not in ('', 'ring', 'hangup', 'play', 'pause'):
+            raise Refused(400, 'what: ring, hangup, play, pause or empty')
+        line = what
+        if what == 'ring':
+            if not (isinstance(number, str) and re.fullmatch(r'\+?[0-9*#]{1,24}', number)):
+                raise Refused(400, 'number: digits, with + in front if you like')
+            line = 'ring ' + number
+        elif what == 'play' and song:
+            if not (isinstance(song, str) and song.isprintable()):
+                raise Refused(400, 'file: a path')
+            drive = re.fullmatch(r'([A-Za-z]):\\(.*)', song)            # picked in Windows, read in WSL
+            line = 'play ' + ('/mnt/%s/%s' % (drive.group(1).lower(), drive.group(2).replace('\\', '/')) if drive else song)
+        return {'events': self.send(('phone ' + line).strip(), 60)}
+
+    def wireless(self, body):
+        """the CIC's own Wi-Fi and Bluetooth on the USB stick (car/wifi, car/bluetooth): what runs, make it visible, the network's name"""
+        what = body.get('what', 'status')
+        if what == 'status':
+            runs = [l.strip() for l in self.sh('pidin -f aN').splitlines() if 'cicwlan' in l or 'cicbt' in l]      # the guest has no grep
+            counters = self.sh('cat /dev/shmem/cicwlan.status 2>/dev/null').replace('\r', '').strip()
+            return {'text': '\n'.join(runs + [counters]).strip() or 'neither Wi-Fi nor Bluetooth runs (Status app on the unit)'}
+        if what == 'visible':
+            r = self.sh('slay -f -s usr1 cicbt; echo slay-$?').replace('\r', '')
+            if 'slay-1' not in r:                                 # slay answers with the number of processes it signalled
+                raise Refused(409, 'Bluetooth does not run: give the stick to the unit, then switch Bluetooth on in the Status app on its screen')
+            return {'text': 'visible for 3 minutes: search for "BMW CIC" on the phone, then confirm the code on the unit\'s screen'}
+        if what == 'network':
+            return {'text': self.sh('cat /mnt/hbuser/cicapps/apps/wifi/wifi.conf').replace('\r', '').strip()}
+        raise Refused(400, 'what: status, visible or network')
+
     def phone_out(self, body):
         r = self.send('aa disconnect', 30)
         if r.startswith('ERR'):
@@ -596,7 +629,7 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None, ho
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
     gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen, '/splash': agent.splash}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/install': agent.install, '/sh': agent.shell, '/health': agent.health, '/bundle': agent.debug_bundle, '/plugins': lambda body: agent.plugins(),
+    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/phone': agent.phone, '/wireless': agent.wireless, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/install': agent.install, '/sh': agent.shell, '/health': agent.health, '/bundle': agent.debug_bundle, '/plugins': lambda body: agent.plugins(),
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):
@@ -661,6 +694,8 @@ def main():
     if o.apps:
         logs.setdefault('apps', '/mnt/hbuser/cicapps/log/cicsup.log')
         logs.setdefault('aa', '/mnt/hbuser/cicapps/apps/aa/logs/naad.log')
+        logs.setdefault('wifi', '/mnt/hbuser/cicapps/log/wifi.log')
+        logs.setdefault('bluetooth', '/mnt/hbuser/cicapps/log/bt.log')
     cmd = [sys.executable, '-m', 'cic', 'run', o.unit, '--profile', o.profile, '--headless'] + (['--enable-apps'] if o.apps else [])
     token = secrets.token_hex(16)
     server = make_server(o.unit, token, cmd, os.path.abspath(os.path.expanduser(o.run_dir)), logs, dict(t.split('=', 1) for t in o.task),

@@ -231,6 +231,24 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(self.session.guest.sent, [])
         self.assertEqual(self.session.quits, 0)
 
+    def test_phone_and_wireless(self):
+        self.unit()
+        self.session.combox = mock.Mock()
+        self.session.combox.phone.return_value = 'ringing'
+        self.assertEqual(self.call('/phone', {'what': 'ring', 'number': '+4930123'}), (200, {'events': 'ringing'}))
+        self.session.combox.phone.assert_called_with('ring +4930123')
+        self.assertEqual(self.call('/phone', {'what': 'play', 'file': 'C:\\m\\a b.mp3'})[0], 200)
+        self.session.combox.phone.assert_called_with('play /mnt/c/m/a b.mp3')
+        for body in ({'what': 'quit'}, {'what': 'ring', 'number': '1;reboot'}, {'what': 'play', 'file': 'a\nquit'}):
+            self.assertEqual(self.call('/phone', body)[0], 400, body)
+        self.session.guest.answers = {'pidin': ' 1 HmiMain\r\n 2 apps/bt/cicbt', 'cicwlan.status': ''}
+        self.assertEqual(self.call('/wireless', {'what': 'status'}), (200, {'text': '2 apps/bt/cicbt'}))
+        self.session.guest.answers = {'slay': 'slay-0'}
+        self.assertEqual(self.call('/wireless', {'what': 'visible'})[0], 409)
+        self.session.guest.answers = {'slay': 'slay-1'}
+        self.assertEqual(self.call('/wireless', {'what': 'visible'})[0], 200)
+        self.assertEqual(self.call('/wireless', {'what': 'x'})[0], 400)
+
     def test_key_before_hmi_ready_is_409(self):
         self.unit(ready=False)
         self.assertEqual(self.call('/key', {'name': 'MENU'})[0], 409)

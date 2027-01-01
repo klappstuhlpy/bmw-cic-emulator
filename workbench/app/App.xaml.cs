@@ -34,7 +34,7 @@ public partial class App : Application
         Snap(main, "min", () => { main.ShowLogs(false); (main.Width, main.Height, main.MaxHeight) = (main.MinWidth, main.MinHeight, main.MinHeight); });    // the smallest window
         main.MaxHeight = double.PositiveInfinity;
         Snap(new FilesWindow(null), "files");
-        foreach (var tab in new[] { "Shell", "Coding", "Connect" })
+        foreach (var tab in new[] { "Shell", "Phone", "Coding", "Connect" })
         {
             var tools = new ToolsWindow(null);
             Snap(tools, "tools-" + tab.ToLowerInvariant(), () => tools.Preview(tab));

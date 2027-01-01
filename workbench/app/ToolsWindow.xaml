@@ -43,6 +43,32 @@
                 <TextBox x:Name="Debug" IsReadOnly="True" FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
             </DockPanel>
         </TabItem>
+        <TabItem Header="Phone">
+            <DockPanel Margin="6">
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock FontWeight="Bold" Text="Simulated phone (unit coded for a Combox)"/>
+                    <TextBlock TextWrapping="Wrap" Opacity="0.7" Margin="0,2,0,4"
+                               Text="Pair it once on the unit's screen (Telephone, Bluetooth). Then call the car from here and answer on the unit."/>
+                    <WrapPanel>
+                        <TextBox x:Name="Number" Width="160" Text="+493023125009" MaxLength="25" VerticalContentAlignment="Center" ToolTip="who calls: digits and +"/>
+                        <Button Content="Call the car" Tag="ring" Click="OnPhone"/>
+                        <Button Content="Hang up" Tag="hangup" Click="OnPhone"/>
+                        <Button Content="Play music" Tag="play" Click="OnPhone" Margin="12,0,0,0"/>
+                        <Button Content="Pause" Tag="pause" Click="OnPhone"/>
+                        <Button Content="Play a file…" Click="OnSong" ToolTip="the phone plays this sound file to the car"/>
+                    </WrapPanel>
+                    <TextBlock FontWeight="Bold" Text="Wi-Fi and Bluetooth stick (TP-Link Archer T2UB Nano, real devices)" Margin="0,12,0,0"/>
+                    <TextBlock TextWrapping="Wrap" Opacity="0.7" Margin="0,2,0,4"
+                               Text="1. Give the stick to the unit with USB… in the main window.  2. On the unit: CD/Multimedia, Apps, Status: Wi-Fi and Bluetooth to &quot;Starts at boot&quot;, then restart.  3. Make visible, pair on your phone, confirm the code on the unit."/>
+                    <WrapPanel>
+                        <Button Content="What runs?" Tag="status" Click="OnWireless"/>
+                        <Button Content="Make Bluetooth visible" Tag="visible" Click="OnWireless"/>
+                        <Button Content="Show Wi-Fi name and password" Tag="network" Click="OnWireless"/>
+                    </WrapPanel>
+                </StackPanel>
+                <TextBox x:Name="PhoneOutput" Margin="0,6,0,0" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
+            </DockPanel>
+        </TabItem>
         <TabItem Header="Coding" x:Name="CodingTab">
             <DockPanel Margin="6">
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">

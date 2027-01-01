@@ -123,7 +123,8 @@ Open **Logs** to follow, live:
 - `console`: everything the unit prints on its console
 - `build`: the output of your task buttons
 - `apps`: the app supervisor's log (with apps switched on)
-- `emulator`: what `cic run` prints; `mtp`: the MOST messages; `aa` (with apps): the Android Auto service
+- `emulator`: what `cic run` prints; `mtp`: the MOST messages; `aa` (with apps): the Android Auto service;
+  `wifi` and `bluetooth` (with apps): the stick's drivers
 - your own guest log files, if you list them in the settings
 
 **Time** shows when each line reached the app; **Copy**, **Save…** and **Clear** act on the log on show.
@@ -157,6 +158,14 @@ Free disk space is not shown: the unit has no tool for it.
 
 **Debug** shows where the unit's processor spends its time (useful when it hangs), and opens or closes QEMU's gdb stub
 on a socket only your WSL user can open (`target remote <path>` in gdb there). The same from a terminal: `cic ctl where`, `cic ctl gdb on|off`.
+
+**Phone** works the two kinds of phone a unit can have:
+- The **simulated phone** of a unit coded for a Combox: call the car, hang up, play and pause music (also a file of yours).
+  Pair it once on the unit's screen, then answer and dial there. It needs the Combox image (`cic image build`).
+- The **Wi-Fi and Bluetooth stick** (TP-Link Archer T2UB Nano) with your real phone: give it to the unit with **USB…**,
+  switch Wi-Fi and Bluetooth on in the unit's Status app, then **Make Bluetooth visible** and confirm the code on the
+  unit's screen. The tab also shows what runs and the Wi-Fi's name and password. See
+  [Wi-Fi and Bluetooth](../docs/wifi-bluetooth.md).
 
 ### Routes
 A route is a recorded series of key presses, useful for getting back to the screen you are working on.

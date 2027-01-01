@@ -34,6 +34,7 @@ public partial class ToolsWindow : Window
     {
         if (e.OriginalSource != Tabs || _agent == null) return;          // the grid's selection bubbles up here
         var tab = (string)((System.Windows.Controls.TabItem)Tabs.SelectedItem).Header;
+        if (tab == "Phone") await Ask("/phone", new { what = "" });
         if (tab == "Coding") await ShowCoding(refresh: false);
         if (tab == "Connect") await ReadPorts();
     }
@@ -171,6 +172,35 @@ public partial class ToolsWindow : Window
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Output.AppendText(e.Message + "\n\n"); }
         Output.ScrollToEnd();
         RunButton.IsEnabled = true;
+    }
+
+    private async void OnPhone(object sender, RoutedEventArgs e)
+    {
+        var what = (string)((System.Windows.Controls.Button)sender).Tag;
+        await Ask("/phone", new { what, number = Number.Text.Trim() });
+    }
+
+    private async void OnSong(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Sound files|*.wav;*.mp3;*.m4a;*.flac;*.ogg;*.sbc|All files|*.*" };
+        if (dialog.ShowDialog(this) == true) await Ask("/phone", new { what = "play", file = dialog.FileName });
+    }
+
+    private async void OnWireless(object sender, RoutedEventArgs e) =>
+        await Ask("/wireless", new { what = (string)((System.Windows.Controls.Button)sender).Tag });
+
+    /// <summary>One request of the Phone tab; the answer, or why not, replaces what is shown.</summary>
+    private async Task Ask(string path, object body)
+    {
+        if (_agent == null) return;
+        PhoneOutput.Text = "asking…";
+        try
+        {
+            var r = JsonDocument.Parse(await _agent.Post(path, body)).RootElement;
+            PhoneOutput.Text = r.GetProperty(path == "/phone" ? "events" : "text").GetString()!.Replace("\r", "").TrimEnd();
+            if (PhoneOutput.Text == "") PhoneOutput.Text = "nothing running";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ObjectDisposedException) { PhoneOutput.Text = ex.Message; }
     }
 
     private async void OnDebug(object sender, RoutedEventArgs e)
