@@ -29,6 +29,8 @@
                         <ProgressBar x:Name="Progress" Height="3" Margin="0,3,0,0" IsIndeterminate="True" Visibility="Hidden"/>
                     </StackPanel>
                 </Border>
+                <CheckBox x:Name="ComboxBox" Content="Combox" Click="OnCombox" IsEnabled="False" MinWidth="0" Margin="0,0,8,0" Focusable="False" VerticalAlignment="Center"
+                          ToolTip="start with the simulated Combox (only units coded for one have it). Untick to test BlueCIC, which plays the Combox itself. Takes effect at the next start; remembered per unit"/>
                 <Button x:Name="StartButton" Content="▶ Start" Click="OnStart" Background="#1E6F3A" IsEnabled="False" ToolTip="start the unit (Ctrl+R)"/>
                 <Button x:Name="StopButton" Content="■ Stop" Click="OnStop" Background="#7A2A2A" IsEnabled="False" ToolTip="write the unit's files to disk and stop it (Ctrl+Shift+R)"/>
                 <Button x:Name="RestartButton" Content="⟳ Restart" Click="OnRestart" IsEnabled="False" ToolTip="stop, then start (Ctrl+R on a running unit)"/>

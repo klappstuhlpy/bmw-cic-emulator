@@ -2,6 +2,7 @@
 
 Uses only upstream's public surface: cic.control.Client (the socket protocol) and `python -m cic run`."""
 import argparse
+import contextlib
 import ftplib
 import glob
 import json
@@ -176,6 +177,8 @@ class Agent:
 
     def status(self):
         s = {'state': 'stopped', 'unit': self.unit, 'hmi_ready': False}
+        if os.path.exists(self.no_combox()):
+            s['combox'] = False                            # the choice for the next start
         code = self.proc.poll() if self.proc else None
         try:
             run = json.loads(self.send('status', 30))
@@ -450,6 +453,22 @@ class Agent:
         with open(self.send('shot workbench'), 'rb') as f:
             return f.read()
 
+    def no_combox(self):
+        """the marker file of "start this unit without the simulated Combox" """
+        return os.path.join(paths.VAR, 'workbench-no-combox-' + self.unit)
+
+    def combox(self, body):
+        """with or without the simulated Combox, from the next start on; remembered per unit"""
+        on = body.get('on')
+        if not isinstance(on, bool):
+            raise Refused(400, 'on: true or false')
+        if on:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self.no_combox())
+        else:
+            os.makedirs(paths.VAR, exist_ok=True)
+            open(self.no_combox(), 'w').close()
+
     def start(self, body):
         usb = body.get('usb')
         if usb is not None and not (isinstance(usb, str) and re.fullmatch('[0-9a-f]{4}:[0-9a-f]{4}(,[0-9a-f]{4}:[0-9a-f]{4}){0,5}', usb)):
@@ -460,11 +479,13 @@ class Agent:
             if self.status()['state'] != 'stopped':
                 raise Refused(409, 'the unit is already running')
             os.makedirs(paths.VAR, exist_ok=True)
+            env = dict(os.environ, PYTHONPATH=os.path.join(self.run_dir, 'emulator'), **({'CIC_USB': usb} if usb else {}))
+            if os.path.exists(self.no_combox()):
+                env['CIC_COMBOX'] = '0'                       # emulator/cic/features/combox.py
             with open(os.path.join(paths.VAR, 'workbench-run.log'), 'ab') as log:
                 # own session: the emulator keeps running when the app and this agent close
                 self.proc = subprocess.Popen(self.start_cmd, cwd=self.run_dir, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                             env=dict(os.environ, PYTHONPATH=os.path.join(self.run_dir, 'emulator'), **({'CIC_USB': usb} if usb else {})),
-                                             start_new_session=True)
+                                             env=env, start_new_session=True)
             self.given, self.stick_ready, self.stick_error, self.stick_at = set(usb.split(',') if usb else []), False, '', 0
 
     def debug(self, body):
@@ -629,7 +650,7 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None, ho
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
     gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen, '/splash': agent.splash}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/phone': agent.phone, '/wireless': agent.wireless, '/usb': agent.usb, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/install': agent.install, '/sh': agent.shell, '/health': agent.health, '/bundle': agent.debug_bundle, '/plugins': lambda body: agent.plugins(),
+    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/phone': agent.phone, '/wireless': agent.wireless, '/usb': agent.usb, '/combox': agent.combox, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/install': agent.install, '/sh': agent.shell, '/health': agent.health, '/bundle': agent.debug_bundle, '/plugins': lambda body: agent.plugins(),
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):

@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, long> _logOffsets = [];
     private readonly Dictionary<string, LogBuffer> _logs = [];
     private bool _apps;                                 // the running unit has the app platform
+    private bool _combox = true;                        // the next start has the simulated Combox
     private long? _uptime;                              // TickCount64 when the unit's session began
     private readonly Queue<long> _changes = [];         // when the picture changed, the last 3 s
     private long _changed, _fetchMs;
@@ -218,6 +219,8 @@ public partial class MainWindow : Window
         var alive = _preview || _agent is { Alive: true };
         var idle = alive && doing == null;
         StartButton.IsEnabled = idle && _state == "stopped";
+        ComboxBox.IsEnabled = idle;
+        ComboxBox.IsChecked = _combox;
         StopButton.IsEnabled = RestartButton.IsEnabled = idle && _state is "running" or "hung";
         // only when the unit may be stuck: booting, not answering, or busy with a start or stop
         KillButton.Visibility = alive && (_state is "starting" or "hung" || _state == "running" && (!_ready || doing != null)) ? Visibility.Visible : Visibility.Collapsed;
@@ -383,6 +386,7 @@ public partial class MainWindow : Window
                     var booting = state != "stopped" && !ready && (_state == "stopped" || _ready);       // a start, or a reboot
                     (_state, _ready) = (state, ready);
                     _apps = s.TryGetProperty("apps", out var apps) && apps.GetBoolean();
+                    _combox = !s.TryGetProperty("combox", out var box) || box.GetBoolean();
                     _uptime = s.TryGetProperty("uptime", out var up) ? Environment.TickCount64 - up.GetInt64() * 1000 : null;
                     if (booting) _bootFrom = !seen && _uptime is { } began ? began : Environment.TickCount64;      // opened mid-boot
                     seen = true;
@@ -607,6 +611,17 @@ public partial class MainWindow : Window
         try { await act(); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or ObjectDisposedException) { Notify($"{unit}: {ex.Message}"); }
         finally { _busy.Remove(unit); UpdateUi(); }
+    }
+
+    private async void OnCombox(object sender, RoutedEventArgs e)
+    {
+        var agent = _agent!;
+        var on = ComboxBox.IsChecked == true;
+        await Job(agent, "saving", async () =>
+        {
+            await agent.Post("/combox", new { on });
+            if (agent == _agent) _combox = on;
+        });
     }
 
     private async void OnStart(object sender, RoutedEventArgs e)

@@ -58,6 +58,8 @@ The example car (`f13-us`) running in the emulator with `--enable-apps`.
 
 The app starts its agent in WSL by itself. Press **Start**; a boot takes about a minute.
 Closing the app leaves the emulator running; open it again and it reconnects. **Stop** shuts the unit down.
+The **Combox** box (on by default, remembered per unit) starts a unit coded for a Combox with or without the
+simulated one, from its next start; untick it to test a plugin that plays the Combox itself, like BlueCIC.
 
 ## The window
 

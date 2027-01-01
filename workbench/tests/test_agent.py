@@ -344,6 +344,23 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(self.call('/run', {'task': 'slow'})[0], 200)
             self.assertEqual(self.call('/run', {'task': 'hi'})[0], 409)
 
+    def test_combox_choice_is_remembered_and_reaches_the_start(self):
+        def started_with():
+            with mock.patch.object(cic_agent.subprocess, 'Popen') as popen:
+                popen.return_value.poll.return_value = 0
+                self.assertEqual(self.call('/start', {})[0], 200)
+            return popen.call_args.kwargs['env'].get('CIC_COMBOX')
+        with mock.patch.dict(os.environ):
+            os.environ.pop('CIC_COMBOX', None)
+            self.assertNotIn('combox', self.call('/status')[1])
+            self.assertIsNone(started_with())
+            self.assertEqual(self.call('/combox', {'on': False})[0], 200)
+            self.assertFalse(self.call('/status')[1]['combox'])
+            self.assertEqual(started_with(), '0')
+            self.assertEqual(self.call('/combox', {'on': True})[0], 200)
+            self.assertIsNone(started_with())
+            self.assertEqual(self.call('/combox', {'on': 'no'})[0], 400)
+
     def test_start_when_running_is_409(self):
         self.unit()
         self.assertEqual(self.call('/start', {})[0], 409)
