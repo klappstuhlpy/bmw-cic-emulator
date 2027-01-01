@@ -164,6 +164,8 @@ class Chip(Controller):
             w, value, of_connection = READ[op]
             key = (w, p[:2]) if of_connection else w
             self.complete(op, (p[:2] if of_connection else b'') + self.settings.get(key, bytes.fromhex(value)))
+        elif op in (0x0411, 0x0413, 0x041d) and not self.find_classic_connection_by_handle(int.from_bytes(p[:2], 'little')):
+            self.status(op, Err.UNKNOWN_CONNECTION_IDENTIFIER_ERROR)   # asked after a failed connection: an error, as a chip does
         elif handler := getattr(self, 'do_%04x' % op, None):
             handler(op, p)
         else:

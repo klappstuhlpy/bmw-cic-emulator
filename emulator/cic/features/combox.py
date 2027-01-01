@@ -3,6 +3,7 @@ one (PHONE_TYPE = combox): fake-mtp reads the unit's coding and says so on the c
 (emulator/guest/fakes/most-link.h)."""
 import importlib.util
 import os
+import socket
 import threading
 import time
 
@@ -13,11 +14,51 @@ from ..qemu import free_ports
 def missing() -> str:
     """why there is no Combox to start; '' = there is"""
     import combox
+    if os.environ.get('CIC_COMBOX') == '0':
+        return 'switched off (CIC_COMBOX=0): something in the CIC stands in for it'
     if not os.path.isfile(combox.IMAGE):
         return 'its image is not built: cic image build'
     if not importlib.util.find_spec('bumble'):
         return "its Bluetooth chip needs Bumble: pip install 'bumble==0.0.236'"
     return ''
+
+
+def tee(port: int, log: str) -> int:
+    """the Combox's end of the network through us: every whole line, with its time and who said it, into the file log.  The port for the Combox"""
+    server = socket.create_server(('127.0.0.1', 0))
+    lock = threading.Lock()
+
+    def pump(a, b, who, f):
+        rest = b''
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+                *lines, rest = (rest + data).split(b'\n')
+                with lock:
+                    for line in lines:
+                        f.write('%.3f %s %s\n' % (time.monotonic(), who, line.decode('ascii', 'replace')))
+        except OSError:
+            pass
+        for s in (a, b):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def serve():
+        f = open(log, 'a', buffering=1)
+        while True:
+            combox, _ = server.accept()
+            try:
+                cic = socket.create_connection(('127.0.0.1', port))
+            except OSError:
+                combox.close()                                   # QEMU connects again by itself
+                continue
+            threading.Thread(target=pump, args=(cic, combox, 'CIC', f), daemon=True).start()
+            threading.Thread(target=pump, args=(combox, cic, 'BOX', f), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return server.getsockname()[1]
 
 
 class Combox:
@@ -46,7 +87,8 @@ class Combox:
         with self.lock:
             if self.over:
                 return
-            self.machine = combox.Combox(self.out, self.port, heard=self.heard)
+            os.makedirs(self.out, exist_ok=True)
+            self.machine = combox.Combox(self.out, tee(self.port, os.path.join(self.out, 'most.log')), heard=self.heard)
         if self.machine.boot():
             console.say('Combox started in the background (log: %s).' % self.out)
         elif not self.over:
