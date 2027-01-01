@@ -11,10 +11,22 @@ from .. import console
 from ..qemu import free_ports
 
 
+# The device list (NetworkMaster 02.00 0xA01) without a phone module, for a unit coded for a Combox and run without it: something in the CIC stands
+# in for the Combox and needs to see the car's list.  Such a stand-in hooks the HMI well after the boot (20 s and more), and nobody answers when it
+# asks, so the list goes out again later.
+DEVICES = ('hex 00 3C 02 00 01 00 02 00 0A 01 0C 00 01 01 E5 01 01 02 E5 0F 01 03 E5 02 01 04 05 00 01 05 D1 02 01 06 C9 00 01 07 CF 01 01 08 10 01 '
+           '01 09 6F 01 01 0A 82 00 01 0B E1 00 01 0C 03 00')
+DEVICES_AFTER = (0, 30, 90)        # seconds after the HMI is ready
+
+
+def switched_off() -> bool:
+    return os.environ.get('CIC_COMBOX') == '0'
+
+
 def missing() -> str:
     """why there is no Combox to start; '' = there is"""
     import combox
-    if os.environ.get('CIC_COMBOX') == '0':
+    if switched_off():
         return 'switched off (CIC_COMBOX=0): something in the CIC stands in for it'
     if not os.path.isfile(combox.IMAGE):
         return 'its image is not built: cic image build'
@@ -72,16 +84,18 @@ class Combox:
         return [] if self.lack else ['-chardev', 'socket,id=combox,host=127.0.0.1,port=%d,server=on,wait=off' % self.port,
                                      '-device', 'cic-hostpipe,chardev=combox,addr=0x06000000']
 
-    def watch(self, guest):
-        threading.Thread(target=self._watch, args=(guest,), daemon=True).start()
+    def watch(self, guest, server):
+        threading.Thread(target=self._watch, args=(guest, server), daemon=True).start()
 
-    def _watch(self, guest):
+    def _watch(self, guest, server):
         while not self.over and b'CIC-COMBOX ' not in guest.console:
             time.sleep(0.2)
         if self.over or b'CIC-COMBOX coded' not in guest.console:
             return
         if self.lack:
             console.say('This car is coded for a Combox (telephone, Bluetooth), but it is left out: %s' % self.lack)
+            if switched_off():
+                self.list_devices(server)
             return
         import combox
         with self.lock:
@@ -93,6 +107,18 @@ class Combox:
             console.say('Combox started in the background (log: %s).' % self.out)
         elif not self.over:
             console.warn('the Combox did not start: %s/console.log' % self.out)
+
+    def list_devices(self, server, pause: float = 1):
+        """DEVICES to the HMI each time it is ready: after the boot and after every reset"""
+        boot, due = None, []
+        while not self.over:
+            if server.is_ready():
+                if len(server.s.guest.resets) != boot:
+                    boot, due = len(server.s.guest.resets), [time.monotonic() + s for s in DEVICES_AFTER]
+                if due and time.monotonic() >= due[0]:
+                    due.pop(0)
+                    server.run('inj ' + DEVICES)
+            time.sleep(pause)
 
     def phone(self, what: str) -> str:
         phone = self.machine and self.machine.bt.phone

@@ -59,7 +59,10 @@ The example car (`f13-us`) running in the emulator with `--enable-apps`.
 The app starts its agent in WSL by itself. Press **Start**; a boot takes about a minute.
 Closing the app leaves the emulator running; open it again and it reconnects. **Stop** shuts the unit down.
 The **Combox** box (on by default, remembered per unit) starts a unit coded for a Combox with or without the
-simulated one, from its next start; untick it to test a plugin that plays the Combox itself, like BlueCIC.
+simulated one, from its next start; untick it to test a plugin that plays the Combox itself, like BlueCIC. Without
+it the unit is sent the car's device list after every boot and reset (three times in the first 90 s).
+The **Apps** box (per unit; until ticked or unticked, `apps` in `local.json`) does the same for the app platform.
+A task in `local.json` gets the unit on show as `$CIC_UNIT`.
 
 ## The window
 

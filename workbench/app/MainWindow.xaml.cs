@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, LogBuffer> _logs = [];
     private bool _apps;                                 // the running unit has the app platform
     private bool _combox = true;                        // the next start has the simulated Combox
+    private bool _startApps;                            // the next start has the app platform
     private long? _uptime;                              // TickCount64 when the unit's session began
     private readonly Queue<long> _changes = [];         // when the picture changed, the last 3 s
     private long _changed, _fetchMs;
@@ -221,6 +222,8 @@ public partial class MainWindow : Window
         StartButton.IsEnabled = idle && _state == "stopped";
         ComboxBox.IsEnabled = idle;
         ComboxBox.IsChecked = _combox;
+        AppsBox.IsEnabled = idle;
+        AppsBox.IsChecked = _startApps;
         StopButton.IsEnabled = RestartButton.IsEnabled = idle && _state is "running" or "hung";
         // only when the unit may be stuck: booting, not answering, or busy with a start or stop
         KillButton.Visibility = alive && (_state is "starting" or "hung" || _state == "running" && (!_ready || doing != null)) ? Visibility.Visible : Visibility.Collapsed;
@@ -387,6 +390,7 @@ public partial class MainWindow : Window
                     (_state, _ready) = (state, ready);
                     _apps = s.TryGetProperty("apps", out var apps) && apps.GetBoolean();
                     _combox = !s.TryGetProperty("combox", out var box) || box.GetBoolean();
+                    _startApps = s.TryGetProperty("start_apps", out var chosen) ? chosen.GetBoolean() : asked.Settings.Apps;
                     _uptime = s.TryGetProperty("uptime", out var up) ? Environment.TickCount64 - up.GetInt64() * 1000 : null;
                     if (booting) _bootFrom = !seen && _uptime is { } began ? began : Environment.TickCount64;      // opened mid-boot
                     seen = true;
@@ -621,6 +625,17 @@ public partial class MainWindow : Window
         {
             await agent.Post("/combox", new { on });
             if (agent == _agent) _combox = on;
+        });
+    }
+
+    private async void OnApps(object sender, RoutedEventArgs e)
+    {
+        var agent = _agent!;
+        var on = AppsBox.IsChecked == true;
+        await Job(agent, "saving", async () =>
+        {
+            await agent.Post("/apps", new { on });
+            if (agent == _agent) _startApps = on;
         });
     }
 

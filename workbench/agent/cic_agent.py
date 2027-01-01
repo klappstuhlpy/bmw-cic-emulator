@@ -179,6 +179,8 @@ class Agent:
         s = {'state': 'stopped', 'unit': self.unit, 'hmi_ready': False}
         if os.path.exists(self.no_combox()):
             s['combox'] = False                            # the choice for the next start
+        if self.start_apps() is not None:
+            s['start_apps'] = self.start_apps()
         code = self.proc.poll() if self.proc else None
         try:
             run = json.loads(self.send('status', 30))
@@ -319,7 +321,8 @@ class Agent:
                 raise Refused(409, '%s is still running' % self.task[0])
             os.makedirs(paths.VAR, exist_ok=True)
             with open(os.path.join(paths.VAR, 'workbench-task.log'), 'wb') as log:
-                self.task = body['task'], subprocess.Popen(['bash', '-c', cmd], cwd=paths.ROOT, stdin=subprocess.DEVNULL, stdout=log,
+                self.task = body['task'], subprocess.Popen(['bash', '-c', cmd], cwd=paths.ROOT, env=dict(os.environ, CIC_UNIT=self.unit),
+                                                           stdin=subprocess.DEVNULL, stdout=log,
                                                            stderr=log, start_new_session=True)
 
     def install_log(self):
@@ -469,6 +472,26 @@ class Agent:
             os.makedirs(paths.VAR, exist_ok=True)
             open(self.no_combox(), 'w').close()
 
+    def apps_choice(self):
+        return os.path.join(paths.VAR, 'workbench-apps-' + self.unit)
+
+    def start_apps(self):
+        """this unit's choice: with the app platform or without; None: as the command line says"""
+        try:
+            with open(self.apps_choice()) as f:
+                return f.read() == '1'
+        except OSError:
+            return None
+
+    def apps(self, body):
+        """with or without the app platform, from the next start on; remembered per unit"""
+        on = body.get('on')
+        if not isinstance(on, bool):
+            raise Refused(400, 'on: true or false')
+        os.makedirs(paths.VAR, exist_ok=True)
+        with open(self.apps_choice(), 'w') as f:
+            f.write('1' if on else '0')
+
     def start(self, body):
         usb = body.get('usb')
         if usb is not None and not (isinstance(usb, str) and re.fullmatch('[0-9a-f]{4}:[0-9a-f]{4}(,[0-9a-f]{4}:[0-9a-f]{4}){0,5}', usb)):
@@ -482,9 +505,12 @@ class Agent:
             env = dict(os.environ, PYTHONPATH=os.path.join(self.run_dir, 'emulator'), **({'CIC_USB': usb} if usb else {}))
             if os.path.exists(self.no_combox()):
                 env['CIC_COMBOX'] = '0'                       # emulator/cic/features/combox.py
+            cmd, apps = self.start_cmd, self.start_apps()
+            if apps is not None:
+                cmd = [c for c in cmd if c != '--enable-apps'] + (['--enable-apps'] if apps else [])
             with open(os.path.join(paths.VAR, 'workbench-run.log'), 'ab') as log:
                 # own session: the emulator keeps running when the app and this agent close
-                self.proc = subprocess.Popen(self.start_cmd, cwd=self.run_dir, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                self.proc = subprocess.Popen(cmd, cwd=self.run_dir, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                              env=env, start_new_session=True)
             self.given, self.stick_ready, self.stick_error, self.stick_at = set(usb.split(',') if usb else []), False, '', 0
 
@@ -650,7 +676,7 @@ def make_server(unit, token, start_cmd, run_dir, logs_files=None, tasks=None, ho
     agent.tasks = dict(tasks or {})
     files = Files(lambda: agent.open_ftp(), agent.sh)
     gets = {'/units': agent.units, '/status': agent.status, '/screen': agent.screen, '/splash': agent.splash}
-    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/phone': agent.phone, '/wireless': agent.wireless, '/usb': agent.usb, '/combox': agent.combox, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/install': agent.install, '/sh': agent.shell, '/health': agent.health, '/bundle': agent.debug_bundle, '/plugins': lambda body: agent.plugins(),
+    posts = {'/start': agent.start, '/stop': agent.stop, '/kill': agent.kill, '/key': agent.key, '/hold': agent.hold, '/rot': agent.rot, '/volume': agent.volume, '/button': agent.button, '/connect': agent.connect, '/coding': lambda body: agent.coding(files, body), '/reset': agent.reset, '/aa/disconnect': agent.phone_out, '/phone': agent.phone, '/wireless': agent.wireless, '/usb': agent.usb, '/combox': agent.combox, '/apps': agent.apps, '/debug': agent.debug, '/logs': agent.logs, '/run': agent.run, '/install': agent.install, '/sh': agent.shell, '/health': agent.health, '/bundle': agent.debug_bundle, '/plugins': lambda body: agent.plugins(),
              '/files/list': files.list, '/files/read': files.read, '/files/write': files.write, '/files/delete': files.delete}
 
     class Handler(BaseHTTPRequestHandler):
@@ -712,11 +738,11 @@ def main():
     o = a.parse_args()
     logs = dict(l.split('=', 1) for l in o.log)
     logs.setdefault('mtp', '/dev/shmem/mtp.log')            # the MOST messages between the HMI and our fakes
-    if o.apps:
-        logs.setdefault('apps', '/mnt/hbuser/cicapps/log/cicsup.log')
-        logs.setdefault('aa', '/mnt/hbuser/cicapps/apps/aa/logs/naad.log')
-        logs.setdefault('wifi', '/mnt/hbuser/cicapps/log/wifi.log')
-        logs.setdefault('bluetooth', '/mnt/hbuser/cicapps/log/bt.log')
+    # the apps' logs also without --apps: a unit may be switched to apps in the app; a file that is not there shows nothing
+    logs.setdefault('apps', '/mnt/hbuser/cicapps/log/cicsup.log')
+    logs.setdefault('aa', '/mnt/hbuser/cicapps/apps/aa/logs/naad.log')
+    logs.setdefault('wifi', '/mnt/hbuser/cicapps/log/wifi.log')
+    logs.setdefault('bluetooth', '/mnt/hbuser/cicapps/log/bt.log')
     cmd = [sys.executable, '-m', 'cic', 'run', o.unit, '--profile', o.profile, '--headless'] + (['--enable-apps'] if o.apps else [])
     token = secrets.token_hex(16)
     server = make_server(o.unit, token, cmd, os.path.abspath(os.path.expanduser(o.run_dir)), logs, dict(t.split('=', 1) for t in o.task),

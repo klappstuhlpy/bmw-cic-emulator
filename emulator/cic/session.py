@@ -216,7 +216,7 @@ def run(name: str = 'car', profile: str = paths.DEFAULT_PROFILE, headless: bool 
         sess = Session(name, spec, aa, combox, console_port, headless)
         sess.start_guest()
         if combox:
-            combox.watch(sess.guest)
+            combox.watch(sess.guest, sess.server)
         return sess.serve()
     finally:
         if combox:

@@ -332,6 +332,14 @@ class AgentTest(unittest.TestCase):
             time.sleep(0.1)
         self.fail('task did not end')
 
+    def test_a_task_knows_its_unit(self):
+        agent = cic_agent.Agent('t', ['false'], self.dir)
+        agent.tasks = {'who': 'echo unit=$CIC_UNIT'}
+        agent.run({'task': 'who'})
+        agent.task[1].wait(10)
+        with open(os.path.join(self.dir, 'workbench-task.log')) as f:
+            self.assertEqual(f.read(), 'unit=t\n')
+
     def test_task_runs_without_a_unit_and_its_output_is_the_build_log(self):
         self.http.agent.tasks = {'hi': 'echo hello', 'bad': 'echo nope; exit 3', 'slow': 'sleep 2'}
         with mock.patch.object(paths, 'VAR', self.dir):
@@ -360,6 +368,22 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(self.call('/combox', {'on': True})[0], 200)
             self.assertIsNone(started_with())
             self.assertEqual(self.call('/combox', {'on': 'no'})[0], 400)
+
+    def test_apps_choice_is_remembered_and_changes_the_start_command(self):
+        def started(command):
+            agent = cic_agent.Agent('t', command, self.dir)
+            with mock.patch.object(cic_agent.subprocess, 'Popen') as popen:
+                popen.return_value.poll.return_value = 0
+                agent.start({})
+            return popen.call_args.args[0]
+        self.assertEqual(started(['cic', '--enable-apps']), ['cic', '--enable-apps'])     # no choice: as the command line says
+        self.assertNotIn('start_apps', self.call('/status')[1])
+        self.assertEqual(self.call('/apps', {'on': False})[0], 200)
+        self.assertIs(self.call('/status')[1]['start_apps'], False)
+        self.assertEqual(started(['cic', '--enable-apps']), ['cic'])
+        self.assertEqual(self.call('/apps', {'on': True})[0], 200)
+        self.assertEqual(started(['cic']), ['cic', '--enable-apps'])
+        self.assertEqual(self.call('/apps', {})[0], 400)
 
     def test_start_when_running_is_409(self):
         self.unit()
